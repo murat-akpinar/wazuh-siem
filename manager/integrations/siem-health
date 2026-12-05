@@ -141,7 +141,9 @@ def main():
         try:
             check()
         except Exception as e:  # one broken check (e.g. indexer down) must not hide the others
-            fail(name, f"check error: {e!r}")
+            # not fail(name): "audit_silent"/"agent_down" are routed rules (119917/119964), a
+            # check error under that name read as "auditd silent" on the manager (2026-12-05)
+            fail("check_error", f"{name}: {e!r}")
     token = uuid.uuid4().hex
     send({"siem_health": {"canary": token}})
     with open(STATE, "w") as f:

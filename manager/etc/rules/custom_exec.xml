@@ -5,10 +5,11 @@
        operation, so this is a webshell or RCE (T1505.003). First child of 80792, so it wins
        over 119950 and the noise rules. Matches the ENRICHED user name; a container whose web
        user maps to another host UID (e.g. alpine nginx = 101) is not covered.
-       92600/92601: the stock "python executed" rule (level 0, if_group audit) is tried before
-       80792 and swallows every python exec, so python children hang under it too. -->
+       92600-92606: stock audit_detections rules (python exec lv0, ps aux / ls -aR / lscpu / scp
+       lv6, all if_group audit) are tried before 80792 and claim those execs, so a webshell's
+       python or "ps aux" would never reach 80792's children. -->
   <rule id="119953" level="12">
-    <if_sid>80792, 92600, 92601</if_sid>
+    <if_sid>80792, 92600, 92601, 92603, 92604, 92605, 92606</if_sid>
     <regex type="pcre2">UID="(www-data|nginx|apache|httpd|lighttpd)" GID=</regex>
     <description>Web server user ran $(audit.exe): possible webshell / RCE</description>
     <mitre>
@@ -78,12 +79,14 @@
 
   <!-- Defense evasion: logs or shell history wiped through a program (truncate/shred/rm/ln,
        e.g. ln -sf /dev/null ~/.bash_history), or the security/log services stopped.
-       history -c and unset HISTFILE are shell builtins (no execve): not visible here.
+       history -c and unset HISTFILE are shell builtins (no execve): not visible here. "service
+       X stop" is a shell script that ends in "systemctl stop X.service" on systemd hosts (caught
+       there); RHEL's legacy "service auditd stop" does not, only 119917 sees it (after 1 h).
        ponytail: a wazuh-agent package upgrade stops the agent via systemctl too (one alert per
        upgrade); exclude by parent if upgrades get noisy. -->
   <rule id="119961" level="12">
     <if_sid>80792</if_sid>
-    <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/(systemctl|service)" .* a\d+="(stop|disable|mask|kill)" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
+    <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/systemctl" .* a\d+="(stop|disable|mask|kill)" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
     <description>Defense evasion: $(audit.exe) $(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3) (logs/history wiped or security service stopped)</description>
     <mitre>
       <id>T1070.002</id>
@@ -112,7 +115,9 @@
     <description>Command run by the Wazuh agent (noise)</description>
   </rule>
 
-  <!-- Discovery burst: several different discovery tools by the same user within a minute
+  <!-- Discovery burst: 4 discovery commands by the same uid within a minute, the last one a
+       different tool from the earlier ones (different_field in 4.14 compares each earlier event
+       with the current one, not pairwise: "ip ip ip whoami" fires, logtest)
        (manual recon, linpeas-style scripts). Below the noise rules, so the agent's own ps/id
        never count. id/uname/env/find/cat/who are left out: Ubuntu's MOTD runs them at every
        SSH login. Level 3 = same as the 80792 it replaces, no extra noise. -->
@@ -130,7 +135,7 @@
     <same_location />
     <same_field>audit.uid</same_field>
     <different_field>audit.exe</different_field>
-    <description>Discovery burst: 4+ different recon commands in 60 s by uid $(audit.uid)</description>
+    <description>Discovery burst: 4 recon commands (2+ tools) in 60 s by uid $(audit.uid)</description>
     <mitre>
       <id>T1082</id>
       <id>T1033</id>

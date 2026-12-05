@@ -81,12 +81,12 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
 | 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
-| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Python execs too: stock 92600 (level 0) claims every python exec before 80792, so python rules hang under it as well |
+| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Also when stock 92600–92606 (python exec at level 0, `ps aux`, `ls -aR`, `lscpu`, `scp` at level 6) claim the exec before 80792 |
 | 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
 | 119957 | Container escape set-up (12): `docker`/`podman`/`nerdctl` with `--privileged`, `--pid=host`, host root (`-v /:/...`) or the docker socket mounted; `nsenter -t 1` |
 | 119958 | `/etc/shadow` or `gshadow` read by anything but the login/account stack or Wazuh itself (12, T1003.008; read watch in `linux-audit.rules`); 119962 (0) = known readers (sshd, sudo, cron, systemd, unix_chkpwd, passwd tools, syscheck/SCA) |
-| 119959 / 119960 | Discovery burst: 4 different recon tools (`whoami`, `hostname`, `ip`, `ss`, `netstat`, `getent`, `getcap`, `crontab`...) by the same uid in 60 s (10). `id`/`uname`/`env`/`find` are not counted: Ubuntu's MOTD runs them at every SSH login |
-| 119961 | Defense evasion (12): shell history wiped through a program (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), current logs in `/var/log` truncated/shredded/removed, `systemctl`/`service` stop/disable/mask of `auditd`, `rsyslog`, `systemd-journald`. `history -c` / `unset HISTFILE` are shell builtins and invisible to auditd |
+| 119959 / 119960 | Discovery burst: 4 recon commands, the last one a different tool than the earlier ones (`whoami`, `hostname`, `ip`, `ss`, `netstat`, `getent`, `getcap`, `crontab`...) by the same uid in 60 s (10). `id`/`uname`/`env`/`find` are not counted: Ubuntu's MOTD runs them at every SSH login |
+| 119961 | Defense evasion (12): shell history wiped through a program (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), current logs in `/var/log` truncated/shredded/removed, `systemctl` stop/disable/mask of `auditd`, `rsyslog`, `systemd-journald`. `history -c` / `unset HISTFILE` are shell builtins and invisible to auditd; RHEL's legacy `service auditd stop` bypasses systemctl, only 119917 sees it (after 1 h) |
 | 119963 | Python reverse shell (12): one argument with `socket` and `pty`/`dup2`/`subprocess` (plain or auditd hex) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
@@ -143,6 +143,7 @@ In LXC containers auditd does not run: no command monitoring and no whodata (the
 Command monitoring on Linux agents:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
+sudo systemctl restart wazuh-agent   # augenrules drops the agent's whodata watches
 ```
 Quarantine active response on Linux agents (119940 → `/var/ossec/quarantine`):
 ```sh

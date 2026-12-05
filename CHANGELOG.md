@@ -55,6 +55,7 @@
 - Wazuh-anomalies monitor reads anomaly alerts 119920/119921 from wazuh-alerts-* (the direct system-index search never matched)
 - Lateral source lookup keeps every agent claiming an IP (agent-reported inventory: a compromised agent claiming another server's address can no longer hide or replace the real source)
 - 119917 description (agent.name is not substituted there)
+- 119953 also under stock 92603-92606 (a webshell's ps aux landed on 92604 level 6), 119961 drops the dead service branch and has a systemctl stop auditd test, siem-health reports check errors as check_error (an error in the audit_silent check raised a false 119917), README: restart the agent after augenrules (it drops the whodata watches)
 
 ### 📚 Documentation
 
