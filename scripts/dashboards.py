@@ -118,9 +118,9 @@ def build():
     off = search("soc-offenses", "SOC Offenses", "rule.groups:offense",
                  ["data.offense.severity", "data.offense.entity", "data.offense.score",
                   "data.offense.tactics", "data.offense.agents"])
-    kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971)",
-                 ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.ransomware",
-                  "data.kev.due_date"])
+    kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971 or 119972)",
+                 ["rule.level", "agent.name", "data.kev.cve", "data.kev.internet_facing",
+                  "data.kev.packages", "data.kev.ransomware", "data.kev.due_date"])
     anom = search("soc-anomalies", "SOC Anomalies (per server)", "rule.groups:anomaly",
                   ["agent.name", "data.anomaly.detector", "data.anomaly.grade",
                    "data.anomaly.features"])
@@ -205,8 +205,10 @@ def build():
                 ["agent.name", "vulnerability.id", "vulnerability.severity",
                  "vulnerability.score.base", "package.name", "package.version"],
                 idx=VULNS, sort=("vulnerability.score.base", "desc"))
-    v5 = search("vuln-kev", "Vulns KEV (actively exploited)", "rule.id:(119970 or 119971)",
-                ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.due_date"])
+    v5 = search("vuln-kev", "Vulns KEV (actively exploited)",
+                "rule.id:(119970 or 119971 or 119972)",
+                ["rule.level", "agent.name", "data.kev.cve", "data.kev.internet_facing",
+                 "data.kev.packages", "data.kev.due_date"])
     # container images (trivy-scan re-reports daily: count distinct CVEs, not events)
     trivy = "rule.id:(119991 or 119992 or 119993)"
     ucve = {"id": "1", "enabled": True, "type": "cardinality", "schema": "metric",

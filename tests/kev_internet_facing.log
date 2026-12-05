@@ -1,0 +1,2 @@
+{"kev":{"cve":"CVE-2025-39964","packages":"kernel","severity":"High","name":"Linux Kernel X","ransomware":"Unknown","date_added":"2026-11-01","due_date":"2026-11-22","internet_facing":"yes"}}
+{"kev":{"cve":"CVE-2025-11111","packages":"openssl","severity":"Critical","name":"X","ransomware":"Known","date_added":"2026-11-01","due_date":"2026-11-22","internet_facing":"yes"}}

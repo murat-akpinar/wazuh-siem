@@ -19,6 +19,7 @@ KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulner
 CACHE = "/var/ossec/var/kev.json"
 MAX_AGE = 20 * 3600    # re-download at most once per daily run
 SOCK = "/var/ossec/queue/sockets/queue"
+EXPOSED_GROUP = "internet-facing"  # agent group: its KEV hits get rule 119972 (level 14)
 SYSTEM_CA = "/etc/pki/tls/certs/ca-bundle.crt"  # embedded python has no CA path of its own
 
 
@@ -57,7 +58,19 @@ def query_inventory(cves):
         return json.load(r)["aggregations"]["a"]["buckets"]
 
 
-def events(kev, buckets):
+def exposed_agents():
+    """Agent ids in EXPOSED_GROUP, asked from wazuh-db through the manager's own framework
+    (reading global.db directly is stale: wazuh-db commits lazily, seen 2026-12-05)."""
+    try:
+        from wazuh.core.agent import WazuhDBQueryAgents
+        with WazuhDBQueryAgents(select=["id"], query=f"group={EXPOSED_GROUP}", limit=None) as q:
+            return {a["id"] for a in q.run()["items"]}
+    except Exception as e:  # noqa: BLE001 - no flag rather than no KEV alerts
+        print(f"kev-check: agent groups unreadable, no internet-facing flag: {e}", file=sys.stderr)
+        return set()
+
+
+def events(kev, buckets, exposed=frozenset()):
     for b in buckets:
         agent_id, agent_name, cve = b["key"]
         k = kev.get(cve, {})
@@ -70,6 +83,7 @@ def events(kev, buckets):
             "ransomware": k.get("knownRansomwareCampaignUse", ""),
             "date_added": k.get("dateAdded", ""),
             "due_date": k.get("dueDate", ""),
+            "internet_facing": "yes" if agent_id in exposed else "no",
         }}
 
 
@@ -93,6 +107,9 @@ def selftest():
     assert e["_agent"] == {"id": "001", "name": "web01"}, e
     assert e["kev"]["packages"] == "linux-image-a, linux-image-b", e
     assert e["kev"]["ransomware"] == "Known" and e["kev"]["severity"] == "High", e
+    assert e["kev"]["internet_facing"] == "no", e
+    (e,) = events(kev, buckets, {"001"})
+    assert e["kev"]["internet_facing"] == "yes", e
     (e,) = events({}, [{"key": ["002", "db", "CVE-2"], "pkg": {"buckets": []},
                         "sev": {"buckets": []}}])
     assert e["kev"]["severity"] == "-" and e["kev"]["name"] == "", e
@@ -104,7 +121,7 @@ def main():
     n = 0
     # ponytail: re-alerts every (agent, CVE) on each daily run; add a "seen" store if the
     # list grows past what a daily reminder should carry
-    for ev in events(kev, query_inventory(kev)):
+    for ev in events(kev, query_inventory(kev), exposed_agents()):
         send(ev)
         n += 1
     print(f"kev-check: {len(kev)} KEV CVEs, {n} agent/CVE hits sent")

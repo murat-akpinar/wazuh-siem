@@ -72,6 +72,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
+| 119972 | Same, on an agent in the `internet-facing` group (level 14). Add servers reachable from the internet to it: `agent_groups -a -i <id> -g internet-facing` (next to their OS group) |
 | 119991 / 119992 | Container image (Trivy): critical / high CVE |
 | 119993 | Container image CVE is in CISA KEV (level 13) |
 | 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell, base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |

@@ -14,4 +14,11 @@
     <description>Actively exploited $(kev.cve) (CISA KEV, used by ransomware) affects $(kev.packages)</description>
   </rule>
 
+  <!-- Same, on an agent in the internet-facing group (kev-check reads the group): patch first -->
+  <rule id="119972" level="14">
+    <if_sid>119970, 119971</if_sid>
+    <field name="kev.internet_facing">^yes$</field>
+    <description>Actively exploited $(kev.cve) (CISA KEV) on an INTERNET-FACING server, affects $(kev.packages)</description>
+  </rule>
+
 </group>
