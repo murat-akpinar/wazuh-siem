@@ -75,7 +75,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
-- **Retention:** `scripts/ism.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
+- **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
 - **Official image + copy on top:** instead of building our own Wazuh image, we use the official image's `/wazuh-config-mount/` mechanism. Upgrading Wazuh is one line in `.env`.
@@ -86,9 +86,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 ```sh
 docker compose -f generate-indexer-certs.yml run --rm generator   # first run: certificates
 docker compose build      # includes offense self-test + rule syntax check
-docker compose up -d
-sh scripts/ism.sh              # once: 90-day retention policy
-curl -sk -u admin:SecretPassword -X POST "https://localhost/api/saved_objects/_import?overwrite=true" -H "osd-xsrf: true" --form file=@config/dashboards/soc.ndjson   # once: SOC dashboard
+docker compose up -d      # wazuh.setup (one-shot) loads retention policy + dashboards
 sh scripts/test.sh             # rule regression test
 ```
 Dashboard: `https://<server>` · user `admin` · password `SecretPassword`.
@@ -108,7 +106,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → files to install on agents (auditd rules)
-scripts/          → test.sh (rule regression), ism.sh (90-day retention)
+scripts/          → test.sh (rule regression), setup.sh (retention + dashboards, run by wazuh.setup)
 tests/            → sample logs + expected rule IDs
 ```
 
@@ -139,7 +137,7 @@ sudo firewall-cmd --reload
 > Docker bypasses ufw for published ports (it writes its own iptables rules). To really restrict access, add rules to the `DOCKER-USER` chain or bind the port to a specific IP in `docker-compose.yml` (`"127.0.0.1:9200:9200"`).
 
 ## Dashboard filters
-`SOC Pano` dashboard (`config/dashboards/soc.ndjson`): live view (level ≥ 12 or offense), offenses, level distribution, top agents, project rules, KEV CVEs.
+`SOC Pano` dashboard (`config/dashboards/soc.ndjson`, imported automatically; existing objects are not overwritten): live view (level ≥ 12 or offense), offenses, level distribution, top agents, project rules, KEV CVEs.
 - Offenses: `rule.groups:offense`
 - Project rules: `rule.id:[119900 TO 119999]`
 

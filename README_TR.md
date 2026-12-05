@@ -75,7 +75,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
-- **Saklama:** `scripts/ism.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
+- **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
 - **Resmi imaj + üstüne kopya:** Kendi Wazuh imajımızı derlemek yerine resmi imajın `/wazuh-config-mount/` mekanizması kullanılır. Wazuh sürüm güncellemesi `.env`'de tek satırdır.
@@ -86,9 +86,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 ```sh
 docker compose -f generate-indexer-certs.yml run --rm generator   # ilk sefer: sertifikalar
 docker compose build      # offense self-test + kural sözdizimi kontrolü dahil
-docker compose up -d
-sh scripts/ism.sh              # bir kere: 90 gün saklama politikası
-curl -sk -u admin:SecretPassword -X POST "https://localhost/api/saved_objects/_import?overwrite=true" -H "osd-xsrf: true" --form file=@config/dashboards/soc.ndjson   # bir kere: SOC panosu
+docker compose up -d      # wazuh.setup (tek seferlik) saklama politikası + panoları yükler
 sh scripts/test.sh             # kural regresyon testi
 ```
 Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword`.
@@ -108,7 +106,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
-scripts/          → test.sh (kural regresyonu), ism.sh (90 gün saklama)
+scripts/          → test.sh (kural regresyonu), setup.sh (saklama + panolar, wazuh.setup çalıştırır)
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
 
@@ -139,7 +137,7 @@ sudo firewall-cmd --reload
 > Docker yayınlanan portlarda ufw'yi atlar (iptables'a kendi kuralını yazar). Erişimi gerçekten kısıtlamak için ya `DOCKER-USER` zincirine kural yaz ya da `docker-compose.yml`'de portu belirli IP'ye bağla (`"127.0.0.1:9200:9200"`).
 
 ## Panel filtreleri
-`SOC Pano` panosu (`config/dashboards/soc.ndjson`): canlı görünüm (seviye ≥ 12 veya offense), offense'ler, seviye dağılımı, en çok alarm üreten ajanlar, proje kuralları, KEV CVE'leri.
+`SOC Pano` panosu (`config/dashboards/soc.ndjson`, otomatik yüklenir; var olan nesnelerin üzerine yazılmaz): canlı görünüm (seviye ≥ 12 veya offense), offense'ler, seviye dağılımı, en çok alarm üreten ajanlar, proje kuralları, KEV CVE'leri.
 - Offense'ler: `rule.groups:offense`
 - Proje kuralları: `rule.id:[119900 TO 119999]`
 

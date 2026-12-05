@@ -100,6 +100,21 @@ services:
       - wazuh.indexer:wazuh.indexer
       - wazuh.manager:wazuh.manager
 
+  # One-shot: retention policy + dashboards (scripts/setup.sh). Re-runs on every `up`, idempotent.
+  wazuh.setup:
+    image: wazuh-manager-custom:${WAZUH_VERSION}
+    entrypoint: ["sh", "/setup/scripts/setup.sh"]
+    environment:
+      - INDEXER_URL=https://wazuh.indexer:9200
+      - DASHBOARD_URL=https://wazuh.dashboard:5601
+      - INDEXER_PASSWORD=SecretPassword
+    volumes:
+      - ./scripts:/setup/scripts:ro
+      - ./config/ism-retention.json:/setup/config/ism-retention.json:ro
+      - ./config/dashboards:/setup/config/dashboards:ro
+    depends_on:
+      - wazuh.dashboard
+
 volumes:
   wazuh_api_configuration:
   wazuh_etc:
