@@ -19,6 +19,7 @@ THRESHOLD = 40         # score that opens an offense
 MIN_RULES = 2          # distinct rules needed; one multi-tactic alert alone never opens an offense
 ESCALATE = 2.0         # re-fire inside the window when score >= last_fired * ESCALATE
 TACTIC_BONUS = 10      # per distinct MITRE tactic beyond the first
+TACTIC_MIN_LEVEL = 10  # tactics of lower rules (stock 404/XSS web rules) add no bonus: scanner noise
 SEVERITY = [(100, "critical"), (70, "high"), (0, "medium")]
 MAX_IDS = 20           # contributing alert ids kept in the offense event
 # ---------------------------------------------------------------------------
@@ -76,10 +77,14 @@ def db_open(path):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     db = sqlite3.connect(path, timeout=10)
     db.executescript("""
-      CREATE TABLE IF NOT EXISTS ev(etype, entity, ts, rule_id, level, descr, tactics, alert_id, agent);
+      CREATE TABLE IF NOT EXISTS ev(etype, entity, ts, rule_id, level, descr, tactics, alert_id, agent, web);
       CREATE INDEX IF NOT EXISTS ev_e ON ev(etype, entity, ts);
       CREATE TABLE IF NOT EXISTS fired(etype, entity, ts, score, PRIMARY KEY(etype, entity));
     """)
+    try:  # db from before the web column; ponytail: drop when no old db is left
+        db.execute("ALTER TABLE ev ADD COLUMN web DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
     return db
 
 
@@ -88,7 +93,9 @@ def process(alert, db, now):
     rule = alert.get("rule") or {}
     if SKIP_GROUPS & set(rule.get("groups") or []):
         return []  # loop guard (own offenses) + posture alerts that would re-score daily
-    tactics = ",".join((rule.get("mitre") or {}).get("tactic") or [])
+    tactics = ",".join((rule.get("mitre") or {}).get("tactic") or []) \
+        if int(rule.get("level", 0)) >= TACTIC_MIN_LEVEL else ""
+    web = int("web" in (rule.get("groups") or []))
     agent = (alert.get("agent") or {}).get("name", "")
     out = []
     db.execute("DELETE FROM ev WHERE ts < ?", (now - WINDOW,))
@@ -96,10 +103,11 @@ def process(alert, db, now):
                                       (alert["id"],)).fetchone():
         return []  # same alert delivered by two <integration> blocks
     for etype, entity in sorted(entities(alert)):
-        db.execute("INSERT INTO ev VALUES (?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO ev (etype, entity, ts, rule_id, level, descr, tactics, alert_id, "
+                   "agent, web) VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (etype, entity, now, rule.get("id"), int(rule.get("level", 0)),
-                    rule.get("description", ""), tactics, alert.get("id"), agent))
-        rows = db.execute("SELECT rule_id, level, descr, tactics, alert_id, agent, ts FROM ev "
+                    rule.get("description", ""), tactics, alert.get("id"), agent, web))
+        rows = db.execute("SELECT rule_id, level, descr, tactics, alert_id, agent, ts, web FROM ev "
                           "WHERE etype=? AND entity=? ORDER BY ts", (etype, entity)).fetchall()
         # score = distinct rules (max level each) + bonus per extra tactic,
         # so one noisy rule repeating does not open an offense by itself
@@ -109,6 +117,10 @@ def process(alert, db, now):
         tac = sorted({t for r in rows for t in r[3].split(",") if t})
         score = sum(lv for lv, _ in rules.values()) + TACTIC_BONUS * max(len(tac) - 1, 0)
         if score < THRESHOLD or len(rules) < MIN_RULES:
+            continue
+        # internet scanners hit every web server: web alerts alone never open an offense on
+        # the server itself (the srcip carries those), they only add to host-side evidence
+        if etype == "agent" and all(r[7] for r in rows):
             continue
         last = db.execute("SELECT ts, score FROM fired WHERE etype=? AND entity=?",
                           (etype, entity)).fetchone()
@@ -214,6 +226,31 @@ def selftest():
     assert process(kev, db, t + 60) == []
     # window expiry: old events gone, new lone alert does not fire
     assert process(A("777", 15, srcip="1.2.3.4"), db, t + WINDOW + 100) == []
+    # web noise (measured on lab nginx 2026-12-05): fresh agent, many scanner IPs
+    ws = {"id": "009", "name": "www", "ip": "10.0.0.9"}
+    t2 = t + 3 * WINDOW
+
+    def W(rid, lvl, ip, tac=None):
+        a = A(rid, lvl, tac, srcip=ip); a["agent"] = ws; a["rule"]["groups"] = ["web", "attack"]
+        return a
+    got = []
+    for i, ip in enumerate(f"203.0.113.{k}" for k in range(1, 30)):  # 29 spraying scanners
+        got += process(W("31101", 5, ip), db, t2 + i)
+        got += process(W("31151", 10, ip, ["Reconnaissance"]), db, t2 + i)
+        got += process(W("119982", 12, ip, ["Initial Access"]), db, t2 + i)
+    # Nikto: stock low-level rules with tactics + one passwd probe
+    for rid, lv, tac in [("31101", 5, []), ("31516", 6, ["Defense Evasion", "Privilege Escalation"]),
+                         ("31105", 6, ["Execution"]), ("119986", 10, ["Initial Access", "Discovery"])]:
+        got += process(W(rid, lv, "203.0.113.99", tac), db, t2 + 40)
+    assert got == [], got
+    # targeted attacker: traversal + command injection opens a srcip offense
+    process(W("119986", 10, "198.51.100.30", ["Initial Access", "Discovery"]), db, t2 + 50)
+    r = process(W("119981", 12, "198.51.100.30", ["Initial Access", "Execution"]), db, t2 + 51)
+    assert [e["offense"]["entity"] for e in r] == ["198.51.100.30"], r
+    # web attack + host evidence (webshell command, no srcip) opens the agent offense
+    host = A("119953", 12, ["Execution"]); host["agent"] = ws
+    r = process(host, db, t2 + 60)
+    assert [e["offense"]["entity"] for e in r] == ["www"], r
     # main(): reads alert file from argv; single-agent offense is routed to the agent
     sent.clear()
     globals()["DB"] = os.path.join(d, "m.db")
