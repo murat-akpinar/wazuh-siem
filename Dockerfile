@@ -13,6 +13,7 @@ RUN /wazuh-config-mount/integrations/custom-offense --selftest && \
     /wazuh-config-mount/integrations/kev-check --selftest && \
     /wazuh-config-mount/integrations/blocklist-update --selftest && \
     /wazuh-config-mount/integrations/anomaly-check --selftest && \
+    /wazuh-config-mount/integrations/ueba-check --selftest && \
     T=/var/ossec/data_tmp && \
     cp -a $T/permanent/var/ossec/etc/. $T/exclusion/var/ossec/etc/. /var/ossec/etc/ && \
     cp -r /wazuh-config-mount/* /var/ossec/ && chown -R wazuh:wazuh /var/ossec/etc/lists && \

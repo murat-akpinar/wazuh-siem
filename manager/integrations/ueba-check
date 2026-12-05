@@ -1,0 +1,143 @@
+#!/var/ossec/framework/python/bin/python3
+"""Basic UEBA: every remote login (authentication_success with a srcip, e.g. sshd 5715) is
+compared with the same user's logins of the last 30 days: new source IP, first login to this
+host, hour of day never used (+-1 h). An unusual login becomes an event routed to that agent
+(rules 119922-119924; level >= 8 also feeds the offense engine). Users with too little
+history are skipped (no baseline yet). Stdlib only. Run every 10 min by a command wodle.
+
+Self-test: ueba-check --selftest
+"""
+import base64
+import json
+import os
+import socket
+import ssl
+import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+SOCK = "/var/ossec/queue/sockets/queue"
+KEYS = "/var/ossec/etc/client.keys"
+STATE = "/var/ossec/var/ueba-check.last"   # timestamp of the last login checked
+HISTORY_DAYS = 30
+MIN_LOGINS = 5      # history needed before IP/host deviations count
+MIN_LOGINS_HOUR = 20  # hours are sparse; need more history before judging them
+LOOKBACK = timedelta(minutes=30)  # first run / lost state
+LOGINS = {"bool": {"filter": [{"term": {"rule.groups": "authentication_success"}},
+                              {"exists": {"field": "data.srcip"}}]}}
+
+
+def indexer(path, body):
+    url = os.environ["INDEXER_URL"].strip("\"'") + path
+    auth = base64.b64encode(
+        f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
+    ctx = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return json.load(r)
+
+
+def login(src):
+    """(user, agent id, agent name, srcip, datetime) from an alert _source."""
+    d = src.get("data", {})
+    ts = datetime.strptime(src["timestamp"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    return (d.get("dstuser") or d.get("srcuser") or "?", src["agent"]["id"], src["agent"]["name"],
+            d["srcip"], ts)
+
+
+def unusual(new, history):
+    """Reasons why login `new` deviates from `history` (same user's earlier logins)."""
+    user, _, agent, ip, ts = new
+    if len(history) < MIN_LOGINS:
+        return []
+    why = []
+    if ip not in {h[3] for h in history}:
+        why.append("new_ip")
+    if agent not in {h[2] for h in history}:
+        why.append("new_host")
+    hours = {h[4].hour for h in history}
+    if len(history) >= MIN_LOGINS_HOUR and not hours & {(ts.hour + d) % 24 for d in (-1, 0, 1)}:
+        why.append("odd_hour")
+    return why
+
+
+def event(new, why, history):
+    user, aid, agent, ip, ts = new
+    return {"_agent": {"id": aid, "name": agent}, "srcip": ip, "ueba": {
+        "user": user, "agent": agent, "reasons": ",".join(why), "hour_utc": f"{ts.hour:02d}",
+        "known_ips": ", ".join(sorted({h[3] for h in history}))[:300],
+        "history_logins": str(len(history))}}
+
+
+def send(ev):
+    agent = ev.pop("_agent")
+    loc = f"[{agent['id']}] ({agent['name']}) any".replace("|", "||").replace(":", "|:")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(f"1:{loc}->ueba-check:{json.dumps(ev)}".encode())
+    s.close()
+
+
+def selftest():
+    t = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    hist = [("murat", "001", "web01", "10.0.0.5", t + timedelta(days=i, minutes=i)) for i in range(25)]
+    assert unusual(("murat", "001", "web01", "10.0.0.5", t), hist) == []
+    assert unusual(("murat", "001", "web01", "10.0.0.5", t.replace(hour=10)), hist) == []  # +-1 h
+    assert unusual(("murat", "002", "db01", "203.0.113.9", t.replace(hour=3)), hist) == \
+        ["new_ip", "new_host", "odd_hour"]
+    assert unusual(("murat", "002", "db01", "203.0.113.9", t), hist[:4]) == []  # no baseline
+    assert unusual(("murat", "001", "web01", "10.0.0.5", t.replace(hour=3)), hist[:10]) == []
+    ev = event(("murat", "002", "db01", "203.0.113.9", t.replace(hour=3)), ["new_ip"], hist)
+    assert ev["_agent"] == {"id": "002", "name": "db01"} and ev["srcip"] == "203.0.113.9", ev
+    assert ev["ueba"]["known_ips"] == "10.0.0.5" and ev["ueba"]["hour_utc"] == "03", ev
+    src = {"timestamp": "2026-12-05T17:20:01.123+0000", "agent": {"id": "002", "name": "rocky-lab"},
+           "data": {"dstuser": "murat", "srcip": "192.168.1.111"}}
+    assert login(src) == ("murat", "002", "rocky-lab", "192.168.1.111",
+                          datetime(2026, 12, 5, 17, 20, 1, tzinfo=timezone.utc))
+    print("ueba-check selftest ok")
+
+
+def main():
+    since = None
+    if os.path.exists(STATE):
+        with open(STATE) as f:
+            since = f.read().strip() or None
+    rng = {"gt": since} if since else {"gte": f"now-{int(LOOKBACK.total_seconds() // 60)}m"}
+    new = indexer("/wazuh-alerts-*/_search", {
+        "size": 1000, "sort": [{"timestamp": "asc"}], "_source": ["timestamp", "agent", "data"],
+        "query": {"bool": {"filter": LOGINS["bool"]["filter"] + [{"range": {"timestamp": rng}}]}}})
+    hits = new["hits"]["hits"]
+    if not hits:
+        print("ueba-check: 0 logins")
+        return
+    logins = [login(h["_source"]) for h in hits]
+    users = sorted({l[0] for l in logins})
+    first = hits[0]["_source"]["timestamp"]
+    # ponytail: one page of history (10000 logins in 30 days for these users); paginate with
+    # search_after or aggregate per user if a fleet logs in more than that
+    old = indexer("/wazuh-alerts-*/_search", {
+        "size": 10000, "_source": ["timestamp", "agent", "data"],
+        "query": {"bool": {"filter": LOGINS["bool"]["filter"] + [
+            {"terms": {"data.dstuser": users}},
+            {"range": {"timestamp": {"gte": f"now-{HISTORY_DAYS}d", "lt": first}}}]}}})
+    history = {}
+    for h in old["hits"]["hits"]:
+        rec = login(h["_source"])
+        history.setdefault(rec[0], []).append(rec)
+    n = 0
+    for rec in logins:
+        past = history.setdefault(rec[0], [])
+        why = unusual(rec, past)
+        if why:
+            send(event(rec, why, past))
+            n += 1
+        past.append(rec)  # a burst of logins from a new IP alerts once, not per login
+    with open(STATE, "w") as f:
+        f.write(hits[-1]["_source"]["timestamp"])
+    print(f"ueba-check: {len(logins)} logins, {n} unusual")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

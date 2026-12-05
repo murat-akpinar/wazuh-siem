@@ -16,4 +16,34 @@
     <description>Strong anomaly on $(anomaly.agent): $(anomaly.detector) grade $(anomaly.grade) ($(anomaly.features))</description>
   </rule>
 
+  <!-- integrations/ueba-check: a remote login unlike the user's last 30 days -->
+  <rule id="119922" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="ueba.reasons">\w</field>
+    <description>Unusual login: $(ueba.user) on $(ueba.agent) from $(srcip) ($(ueba.reasons); known: $(ueba.known_ips))</description>
+    <group>ueba,</group>
+  </rule>
+
+  <!-- new source IP: level 8, feeds the offense engine (with a web attack from the same IP
+       or a host rule on the agent it becomes an offense) -->
+  <rule id="119923" level="8">
+    <if_sid>119922</if_sid>
+    <field name="ueba.reasons">new_ip</field>
+    <description>Login from a new IP: $(ueba.user) on $(ueba.agent) from $(srcip) ($(ueba.reasons); known: $(ueba.known_ips))</description>
+    <group>ueba,</group>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+  <rule id="119924" level="10">
+    <if_sid>119923</if_sid>
+    <field name="ueba.reasons">,</field>
+    <description>Unusual login ($(ueba.reasons)): $(ueba.user) on $(ueba.agent) from $(srcip) (known: $(ueba.known_ips))</description>
+    <group>ueba,</group>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
 </group>
