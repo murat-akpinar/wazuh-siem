@@ -1,0 +1,82 @@
+<!-- Web attack rules on the request URL. ID 119980-119989. Children of every access log rule
+     (if_group accesslog), so they also refine a stock match (31104, 31106...). Only the URL is
+     in the access log: payloads sent in a POST body are not visible here (see auditd/FIM). -->
+<group name="web,attack,">
+
+  <!-- Reverse shell in the URL -->
+  <rule id="119980" level="13">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)/dev/(tcp|udp)/|bash(%20|\+|\s)+-i|n(c|cat)(%20|\+|\s)+.*-e(%20|\+|\s)|mkfifo|sh(%20|\+|\s)+-i(%20|\+|\s)</url>
+    <description>Reverse shell attempt in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
+  <!-- Command injection: shell separator followed by a command (also URL-encoded) -->
+  <rule id="119981" level="12">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)(;|\||%3b|%7c|`|%60|\$\(|%24%28|&amp;&amp;|%26%26|%0a)(%20|\+|\s)*(wget|curl|bash|sh|nc|ncat|python3?|perl|php|base64|chmod|id|whoami|uname|cat|rm|busybox|tftp)(?![=\w])</url>
+    <description>Command injection attempt in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
+  <!-- Log4Shell / JNDI lookup -->
+  <rule id="119982" level="12">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)(\$|%24)(\{|%7b)(jndi|lower|upper|env|sys|::-)</url>
+    <description>Log4Shell (JNDI) attempt in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+
+  <!-- A parameter value that is base64 of a shell command. ponytail: only catches the blob when
+       the command is at its start (aligned); add the two shifted encodings if attackers pad it -->
+  <rule id="119983" level="10">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">=(Y3VybC|d2dldC|YmFzaC|L2Jpbi|L3Vzci|L3RtcC|Y2htb2Qg|cHl0aG9u|cGVybC|ZWNobyA|bmMg|c2gg|cm0g)[A-Za-z0-9+/%]{8,}</url>
+    <description>Base64-encoded command in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1027</id>
+    </mitre>
+  </rule>
+
+  <!-- PHP stream wrappers (file inclusion, source disclosure, RCE) -->
+  <rule id="119984" level="10">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)(php|data|expect|phar|zip|file)(:|%3a)(//|%2f%2f)</url>
+    <description>File inclusion / stream wrapper in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+
+  <!-- SSRF to cloud metadata services -->
+  <rule id="119985" level="10">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200</url>
+    <description>SSRF attempt to cloud metadata in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1552.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Sensitive system file requested (read via traversal, LFI or command) -->
+  <rule id="119986" level="10">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)(/|%2f)etc(/|%2f)(passwd|shadow)|proc(/|%2f)self(/|%2f)environ</url>
+    <description>Sensitive system file requested in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1083</id>
+    </mitre>
+  </rule>
+
+</group>

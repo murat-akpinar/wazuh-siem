@@ -69,6 +69,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
 | 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
+| 119980–119986 | Web isteğinin URL'sinde saldırı: reverse shell, komut enjeksiyonu, Log4Shell, base64 ile gizlenmiş komut, PHP wrapper / dosya dahil etme, bulut metadata SSRF, `/etc/passwd` gibi dosya okuma. Sadece URL: POST gövdesi access log'da yok |
 
 Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
 

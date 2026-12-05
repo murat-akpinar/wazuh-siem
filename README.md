@@ -69,6 +69,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119950 | base64 executed (obfuscated command) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
+| 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell, base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |
 
 The block was chosen not to collide with community rulesets (SOCFortress etc.).
 
