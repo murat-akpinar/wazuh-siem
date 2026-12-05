@@ -12,4 +12,22 @@
     </mitre>
   </rule>
 
+  <!-- Noise: commands run by the Wazuh agent itself (SCA, syscollector, <localfile> commands).
+       Level 0 = no alert; the event stays in wazuh-archives-*. Must stay below 119950.
+       NEVER widen this to auid=unset: webshell commands also arrive without auid. -->
+  <rule id="119951" level="0">
+    <if_sid>80792</if_sid>
+    <field name="audit.exe">^/var/ossec/bin/wazuh-modulesd$</field>
+    <description>Wazuh modulesd self-exec (noise)</description>
+  </rule>
+
+  <!-- Agent child processes run with the wazuh group (ENRICHED audit log: GID="wazuh").
+       Download/tunnel/interpreter/audit tools are excluded even then. -->
+  <rule id="119952" level="0">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2">\sGID="wazuh"</regex>
+    <field name="audit.exe" type="pcre2" negate="yes">/(base64|curl|wget|nc|ncat|netcat|socat|python[0-9.]*|perl|php[0-9.]*|ruby|auditctl|augenrules|rm|sudo|su)$</field>
+    <description>Command run by the Wazuh agent (noise)</description>
+  </rule>
+
 </group>
