@@ -29,9 +29,11 @@ WAZUH = "/var/ossec"
 DB = os.environ.get("OFFENSE_DB", f"{WAZUH}/var/offense/offense.db")
 SOCK = f"{WAZUH}/queue/sockets/queue"
 SKIP_GROUPS = {"offense", "kev", "trivy", "sca"}  # posture (CVE/CIS scans every few hours), not activity
-# FIM changes written by the package manager (same list as rule 119933): an apt/dnf upgrade
-# touches hundreds of files. ponytail: dnf runs as python3, so a python dropper is missed too
-PKG_WRITER = re.compile(r"^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$")
+# Stock FIM change rules written by dpkg/rpm: an upgrade touches hundreds of files. Only these
+# rules (119940 malicious hash etc. always score). dnf runs as python3 with parent sudo, same
+# as a python dropper, so python is not excluded: dnf upgrades still score 550/553/554.
+PKG_WRITER = re.compile(r"^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives)$")
+PKG_FIM_RULES = {"550", "553", "554"}
 JUNK = {"", "-", "127.0.0.1", "::1", "system", "anonymous logon", "local service",
         "network service", "n/a", "null", "unknown"}
 
@@ -97,7 +99,8 @@ def process(alert, db, now):
     rule = alert.get("rule") or {}
     if SKIP_GROUPS & set(rule.get("groups") or []):
         return []  # loop guard (own offenses) + posture alerts that would re-score daily
-    if PKG_WRITER.match(g(alert, "syscheck.audit.process.name") or ""):
+    if str(rule.get("id")) in PKG_FIM_RULES and \
+            PKG_WRITER.match(g(alert, "syscheck.audit.process.name") or ""):
         return []
     tactics = ",".join((rule.get("mitre") or {}).get("tactic") or []) \
         if int(rule.get("level", 0)) >= TACTIC_MIN_LEVEL else ""
@@ -233,7 +236,10 @@ def selftest():
     # package upgrade: FIM by dpkg/dnf does not score, the same change by cp does
     up = A("550", 7, ["Impact"]); up["syscheck"] = {"audit": {"process": {"name": "/usr/bin/dpkg"}}}
     assert process(up, db, t + 61) == [] and not db.execute("SELECT 1 FROM ev WHERE rule_id='550'").fetchone()
-    up["syscheck"]["audit"]["process"]["name"] = "/usr/bin/cp"; up["id"] = "cp-550"
+    bad = A("119940", 13); bad["syscheck"] = {"audit": {"process": {"name": "/usr/bin/dpkg"}}}
+    process(bad, db, t + 61)  # malicious hash scores even when dpkg wrote it
+    assert db.execute("SELECT 1 FROM ev WHERE rule_id='119940'").fetchone()
+    up["syscheck"]["audit"]["process"]["name"] = "/usr/bin/python3.9"; up["id"] = "py-550"
     process(up, db, t + 62)
     assert db.execute("SELECT 1 FROM ev WHERE rule_id='550'").fetchone()
     # window expiry: old events gone, new lone alert does not fire
