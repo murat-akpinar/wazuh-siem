@@ -18,7 +18,7 @@
   <rule id="119917" level="12">
     <if_sid>119916</if_sid>
     <field name="siem_health.check">^audit_silent$</field>
-    <description>auditd silent on $(agent.name): $(siem_health.detail)</description>
+    <description>auditd silent: $(siem_health.detail)</description>
     <mitre>
       <id>T1562.012</id>
     </mitre>
