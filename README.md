@@ -80,6 +80,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119950 | base64 executed (obfuscated command) |
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
 | 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
+| 119957 | Container escape set-up (12): `docker`/`podman`/`nerdctl` with `--privileged`, `--pid=host`, host root (`-v /:/...`) or the docker socket mounted; `nsenter -t 1` |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 | 119972 | Same, on an agent in the `internet-facing` group (level 14). Add servers reachable from the internet to it: `agent_groups -a -i <id> -g internet-facing` (next to their OS group) |

@@ -50,6 +50,18 @@
     </mitre>
   </rule>
 
+  <!-- Container escape set-up: a container that can see the host (privileged, host PID
+       namespace, host root or the docker socket mounted), or nsenter into PID 1's namespaces.
+       The docker CLI is matched (compose/API calls are not exec'd with these args). -->
+  <rule id="119957" level="12">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2">exe="/usr/(local/)?s?bin/(docker|podman|nerdctl)" .* a\d+="(--privileged|--pid=host|(-v=|--volume=)?/:/[^"]*|[^"]*/docker\.sock:[^"]*)"|exe="/usr/(local/)?s?bin/nsenter" .* a\d+="(-t|--target)" a\d+="1"|exe="/usr/(local/)?s?bin/nsenter" .* a\d+="(-t1|--target=1)"</regex>
+    <description>Container escape set-up: $(audit.exe) with host access ($(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3))</description>
+    <mitre>
+      <id>T1611</id>
+    </mitre>
+  </rule>
+
   <!-- Noise: commands run by the Wazuh agent itself (SCA, syscollector, <localfile> commands).
        Level 0 = no alert; the event stays in wazuh-archives-*. Must stay below 119950.
        NEVER widen this to auid=unset: webshell commands also arrive without auid. -->
