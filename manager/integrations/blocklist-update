@@ -81,6 +81,20 @@ def atomic_write(path, text, owner=None):
         raise
 
 
+def read_nofollow(path):
+    """(text, stat) of a regular file, never through a symlink: checked on the open fd, so a
+    swap between check and read (lists dir is wazuh-writable) cannot point root elsewhere."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        sys.exit(f"blocklist-update: cannot open {path} (symlink?): {e}")
+    with os.fdopen(fd) as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            sys.exit(f"blocklist-update: {path} is not a regular file, refusing")
+        return f.read(), st
+
+
 def fetch(name, url):
     """Feed body; falls back to the cached copy when the download fails."""
     path = os.path.join(CACHE, name)
@@ -95,7 +109,8 @@ def fetch(name, url):
     except Exception as e:  # noqa: BLE001 - any failure -> cache
         print(f"blocklist-update: {name} download failed, using cache: {e}", file=sys.stderr)
         try:
-            with open(path) as f:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd) as f:
                 return f.read()
         except OSError:
             return ""
@@ -110,11 +125,7 @@ def reload_ruleset():
 
 def main():
     feeds = {n: parse(fetch(n, u), kind) for n, (u, kind) in FEEDS.items()}
-    st = os.lstat(LIST)
-    if not stat.S_ISREG(st.st_mode):  # a symlink planted in the wazuh-writable lists dir
-        sys.exit(f"blocklist-update: {LIST} is not a regular file, refusing")
-    with open(LIST) as f:
-        old = f.read()
+    old, st = read_nofollow(LIST)
     new = build(old.splitlines(), feeds)
     counts = {n: len(v) for n, v in feeds.items()}
     if new == old:
@@ -146,6 +157,13 @@ def selftest():
     atomic_write(target, "1.2.3.4:x\n")
     assert open(victim).read() == "keep" and open(target).read() == "1.2.3.4:x\n"
     assert oct(os.stat(target).st_mode & 0o777) == "0o640"
+    os.symlink(victim, os.path.join(d, "link"))
+    try:
+        read_nofollow(os.path.join(d, "link"))
+        raise AssertionError("symlink read")
+    except SystemExit:
+        pass
+    assert read_nofollow(target)[0] == "1.2.3.4:x\n"
     print("selftest ok")
 
 
