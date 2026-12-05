@@ -9,16 +9,92 @@
 
 [English](README.md)
 
-Resmi Wazuh 4.14.9 Docker stack'i. Manager imajına proje kuralları, FIM ayarları ve offense motoru gömülü.
+Resmi Wazuh 4.14.9 Docker stack'inin üzerine kurulmuş, **alarm yığınını SOC'un işleyebileceği olaylara çeviren** bir katman: özel tespit kuralları, korelasyon, FIM kuralları ve QRadar tarzı bir **offense motoru**. Wazuh kaynak koduna dokunulmaz; her şey resmi imajın üstüne konfigürasyon olarak eklenir.
+
+## Neden?
+
+Kutudan çıkan Wazuh çok alarm üretir ama tek başına bir hikâye anlatmaz:
+
+- **Alarm seli.** Lab ortamında 24 saatte ~6000 alarm ölçtük. Bunların %86'sı Wazuh'un kendi taramalarının ürettiği komut kayıtlarıydı. Bu kadar alarmın arasında gerçek saldırı kaybolur.
+- **Olaylar birbirinden kopuk.** Aynı IP'den gelen brute force, ardından başarılı giriş, ardından `authorized_keys` değişikliği; Wazuh'ta üç ayrı satırdır. Saldırının bir bütün olduğunu analistin kendisi birleştirmek zorundadır.
+- **Elle yapılan değişiklik kaybolur.** Container'a girip kural düzenlemek; yeniden kurulumda, güncellemede ya da başka sunucuda tekrarlanamaz. Hatalı bir kural analysisd'yi açılmaz hale getirir ve bu ancak üretimde fark edilir.
+- **Kör noktalar.** Varsayılan kurulum çalıştırılan komutları, gizlenmiş (base64) komutları, bilinen zararlı dosya hash'lerini ve web dizinine düşen script dosyalarını görmez.
+
+## Hedef
+
+1. **Az ama anlamlı alarm:** Analist tek tek alarmlara değil, varlık (IP / kullanıcı / host) başına skorlanmış **offense**'lara bakar.
+2. **Kod olarak SIEM:** Tüm kurallar, listeler, ajan grupları ve ayarlar git'te. `docker compose build` ile her yerde aynı sonuç.
+3. **Bozuk kural üretime çıkmaz:** Build aşaması kuralları doğrular, hata varsa imaj oluşmaz.
+4. **Tespitler testli:** Her kuralın örnek logu ve beklenen ID'si var, regresyon tek komutla çalışır.
+
+## Resmi Wazuh'tan farkları
+
+| Özellik | Resmi Wazuh (wazuh-docker) | Bu proje |
+|---|---|---|
+| Alarm gruplama | Her alarm ayrı satır | Varlık başına skorlanan **offense** (QRadar tarzı) |
+| Korelasyon | Hazır kurallarda sınırlı | Brute force → başarılı giriş, kara liste IP girişi |
+| Komut izleme | Yok (auditd ayrıca kurulmalı) | Hazır auditd kuralları + base64/gizlenmiş komut tespiti |
+| Zararlı hash | Yok | CDB listesiyle hash eşleştirme |
+| FIM | Genel dosya değişikliği alarmı | Webshell, `authorized_keys`, `hosts` için özel kurallar |
+| Kural yönetimi | Container içinde elle düzenleme | Git'te; imaja gömülü, her açılışta uygulanır |
+| Kural doğrulama | Hata analysisd açılışta çıkar | Build aşamasında; bozuk kural imaj üretmez |
+| Test | Yok | `test.sh` ile wazuh-logtest regresyonu |
+| Ajan grupları | Elle oluşturulur | `linux` / `windows` grupları repodan dağıtılır |
+| Veri saklama | Sınırsız (disk dolar) | 90 günlük ISM politikası |
+| Wazuh kaynak kodu | — | Değişmedi; sürüm güncellemesi `.env`'de tek satır |
+
+## Ne yapıyor?
+
+### Offense motoru (`manager/integrations/custom-offense`)
+Seviye ≥ 7 her alarm Wazuh integratord üzerinden motora gelir. Motor:
+- Alarmı ilgili **varlıklara** (kaynak IP, kullanıcı, ajan) bağlar; kullanıcı ve IP adlarını normalleştirir (`DOMAIN\user`, `user@domain`, `::ffff:` vb.).
+- Varlık başına 1 saatlik kayan pencerede **skor** hesaplar: farklı kuralların en yüksek seviyeleri + her ek MITRE taktiği için bonus. Aynı kuralın tekrar etmesi skoru şişirmez.
+- Skor eşiği (40) ve en az 2 farklı kural sağlanırsa offense açar. Offense, Wazuh'a geri olay olarak gönderilir ve **119901–119903** kurallarıyla orta / yüksek / kritik alarm olur.
+- Aynı varlık için tekrar offense açmaz, ancak skor ikiye katlanırsa **tırmandırır**. Tek alarm birden fazla varlığı eşiğin üstüne çıkarırsa tek offense'ta birleştirir.
+
+Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yoktur. Ayarlar dosyanın başındadır.
+
+### Kurallar (ID bloğu 119900–119999)
+| ID | Ne yakalar |
+|---|---|
+| 119901–119903 | Offense (orta / yüksek / kritik) |
+| 119910 | SSH brute force sonrası başarılı giriş |
+| 119911 | Kara listedeki IP'den başarılı giriş (`lists/blocklist-ip`) |
+| 119930 | Web dizinine script dosyası eklendi (webshell) |
+| 119931 | `authorized_keys` değişti (kalıcılık) |
+| 119932 | `hosts` dosyası değişti |
+| 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`) |
+| 119950 | base64 çalıştırıldı (gizlenmiş komut) |
+
+Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
+
+### Diğer
+- **Komut izleme:** `agent-setup/linux-audit.rules` her `execve`'yi auditd ile kaydeder; 119950 gibi kurallar buna dayanır.
+- **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
+- **Saklama:** `ism.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
+
+## Tasarım kararları
+- **Resmi imaj + üstüne kopya:** Kendi Wazuh imajımızı derlemek yerine resmi imajın `/wazuh-config-mount/` mekanizması kullanılır. Wazuh sürüm güncellemesi `.env`'de tek satırdır.
+- **Build'de doğrulama:** `Dockerfile`'daki `check` aşaması offense self-test ve `wazuh-analysisd -t` çalıştırır. Bozuk kural imajı kırar, sunucuyu değil.
+- **Neyin asla susturulmayacağı yazılı:** Gürültü azaltılırken auditd ayar değişikliği, sudo, dosya silme, indirme/tünel komutları (`curl`, `wget`, `nc`, `python`…) ve proje kuralları susturulmaz; bunlar güncel saldırı tekniklerinin izleridir (ayrıntı: `todo.md`).
 
 ## Kurulum
 ```sh
 docker compose -f generate-indexer-certs.yml run --rm generator   # ilk sefer: sertifikalar
 docker compose build      # offense self-test + kural sözdizimi kontrolü dahil
 docker compose up -d
+sh ism.sh                 # bir kere: 90 gün saklama politikası
 sh test.sh                # kural regresyon testi
 ```
-Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword` (resmi varsayılan, **değiştir**).
+Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword`.
+
+> ⚠️ Parolalar resmi wazuh-docker varsayılanlarıdır ve bu repo lab içindir. Dışarıya açık bir sunucuda **mutlaka değiştir**.
+
+Linux ajanlarında komut izleme:
+```sh
+sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
+```
+Ajanı gruba ata: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <ajan_id> -g linux`
 
 Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker compose up -d`.
 
@@ -26,6 +102,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 ```
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
+agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
 tests/            → örnek loglar + beklenen kural ID'leri
 tmp/docs/         → notlar
 ```
@@ -34,4 +111,8 @@ tmp/docs/         → notlar
 - Offense'ler: `rule.groups:offense`
 - Proje kuralları: `rule.id:[119900 TO 119999]`
 
-Ajanları gruba ata: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <ajan_id> -g linux`
+## Yol haritası
+Gürültü ayarı, CISA KEV ile CVE önceliklendirme, hazır paneller ve bildirimler, webshell komut tespiti, Windows/Sysmon. Ayrıntı: [`todo.md`](todo.md).
+
+## Lisans
+GPL-2.0. `config/` [wazuh-docker](https://github.com/wazuh/wazuh-docker)'dan alınmıştır.
