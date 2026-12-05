@@ -20,4 +20,30 @@
     <description>Successful login from blocklisted IP: $(srcip)</description>
   </rule>
 
+
+  <!-- Web request from a blocklisted IP (any status; child of every access log rule) -->
+  <rule id="119912" level="10">
+    <if_group>accesslog</if_group>
+    <list field="srcip" lookup="address_match_key">etc/lists/blocklist-ip</list>
+    <description>Web request from blocklisted IP: $(srcip) $(url)</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>web,attack,</group>
+  </rule>
+
+  <!-- Web attack that got a 200 (31106) then a successful login from the same IP.
+       if_matched_group does not fire here on 4.14 (tested), so it is pinned to one sid; the
+       wider web-attack + other-activity correlation per IP is done by the offense engine. -->
+  <rule id="119913" level="13" timeframe="600">
+    <if_group>authentication_success</if_group>
+    <if_matched_sid>31106</if_matched_sid>
+    <same_source_ip />
+    <description>Successful login after successful web attack from the same IP: $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
 </group>

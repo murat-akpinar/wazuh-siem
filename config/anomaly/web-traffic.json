@@ -1,0 +1,63 @@
+{
+ "name": "wazuh-web-traffic",
+ "description": "Per agent: web request count, distinct client IPs and distinct URLs (floods, scans, crawling)",
+ "time_field": "timestamp",
+ "indices": [
+  "wazuh-archives-*"
+ ],
+ "filter_query": {
+  "term": {
+   "decoder.name": "web-accesslog"
+  }
+ },
+ "feature_attributes": [
+  {
+   "feature_name": "request_count",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "request_count": {
+     "value_count": {
+      "field": "data.protocol"
+     }
+    }
+   }
+  },
+  {
+   "feature_name": "distinct_client_ips",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "distinct_client_ips": {
+     "cardinality": {
+      "field": "data.srcip"
+     }
+    }
+   }
+  },
+  {
+   "feature_name": "distinct_urls",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "distinct_urls": {
+     "cardinality": {
+      "field": "data.url"
+     }
+    }
+   }
+  }
+ ],
+ "detection_interval": {
+  "period": {
+   "interval": 10,
+   "unit": "Minutes"
+  }
+ },
+ "window_delay": {
+  "period": {
+   "interval": 1,
+   "unit": "Minutes"
+  }
+ },
+ "category_field": [
+  "agent.name"
+ ]
+}

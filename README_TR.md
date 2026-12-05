@@ -60,6 +60,8 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119901–119903 | Offense (orta / yüksek / kritik) |
 | 119910 | SSH brute force sonrası başarılı giriş |
 | 119911 | Kara listedeki IP'den başarılı giriş (`lists/blocklist-ip`) |
+| 119912 | Kara listedeki IP'den web isteği |
+| 119913 | Aynı IP'den başarılı web saldırısından (31106) sonra 10 dk içinde başarılı giriş |
 | 119930 | Web dizinine script dosyası eklendi (webshell) |
 | 119931 | `authorized_keys` değişti (kalıcılık) |
 | 119932 | `hosts` dosyası değişti |
@@ -75,7 +77,8 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
-- **Anomali tespiti:** `config/anomaly/` altında üç OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
+- **Web sunucu logları:** Linux ajanları nginx/apache/httpd access ve error loglarını okur (`manager/etc/shared/linux/agent.conf`); hazır web kuralları (SQLi, XSS, traversal, tarayıcılar) çalışır. Web sunucusu Docker'daysa log dizinini host'ta aynı yola bağlayın (ör. `/var/log/nginx`) ya da o dizin için `<localfile>` ekleyin. Web saldırı alarmları (seviye 6) ikinci bir `<integration>` bloğuyla offense motoruna da gider.
+- **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
@@ -150,6 +153,7 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 | `Commands (auditd)` | 24 saat | Ajan başına programlar, kullanıcıya göre komutlar (auid/uid), komut satırları, base64 (119950). Sadece susturulmamış komutlar; gerisi `wazuh-archives-*`'te |
 | `File integrity (FIM)` | 24 saat | Olay türleri, değişen yollar, hash'li olaylar |
 | `SCA (CIS hardening)` | 24 saat | Geçti/kaldı oranı, CIS politikası başına sonuçlar, ajan başına başarısız kontroller |
+| `Web traffic` | 24 saat | Duruma göre zaman içinde istekler, durum kodları, en çok istek yapan istemciler ve URL'ler (tüm istekler, `wazuh-archives-*`'ten); zaman içinde web saldırıları, saldıran IP'ler, saldırılan URL'ler, saldırı olayları |
 | `Vulnerabilities` | 7 gün (KEV) | Önem derecesi, ajan başına CVE, en çok etkilenen paketler, KEV CVE'leri, CVSS'e göre Critical/High listesi. Envanterde zaman alanı yok, her zaman güncel durumu gösterir |
 
 **`SOC Overview` içeriği:**
@@ -171,6 +175,7 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 | `wazuh-alert-volume` | `alert_count`, `max_level` | Bir ajanın aniden normalden fazla ya da daha yüksek seviyeli alarm üretmesi |
 | `wazuh-command-volume` | `command_count`, `distinct_programs` | Komut seli / alışılmadık programlar (webshell, elle çalışan saldırgan); sadece susturulmamış komutlar sayılır |
 | `wazuh-failed-logins` | `failed_login_count`, `distinct_source_ips` | Brute force (sayı) ve password spraying (çok sayıda kaynak IP) |
+| `wazuh-web-traffic` | `request_count`, `distinct_client_ips`, `distinct_urls` (arşiv) | İstek seli, tarama / crawling (çok sayıda URL), alışılmadık sayıda istemci |
 
 Sonuçlar: Dashboard → OpenSearch Plugins → Anomaly Detection.
 

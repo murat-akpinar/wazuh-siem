@@ -60,6 +60,8 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119901–119903 | Offense (medium / high / critical) |
 | 119910 | Successful SSH login after brute force |
 | 119911 | Successful login from a blocklisted IP (`lists/blocklist-ip`) |
+| 119912 | Web request from a blocklisted IP |
+| 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
 | 119930 | Script file added to a web directory (webshell) |
 | 119931 | `authorized_keys` changed (persistence) |
 | 119932 | `hosts` file changed |
@@ -75,7 +77,8 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
-- **Anomaly detection:** three OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
+- **Web server logs:** Linux agents read nginx/apache/httpd access and error logs (`manager/etc/shared/linux/agent.conf`); the stock web rules (SQLi, XSS, traversal, scanners) apply. Web server in Docker: bind-mount its log dir to the same host path (e.g. `/var/log/nginx`) or add a `<localfile>` for it. Web attack alerts (level 6) also feed the offense engine through a second `<integration>` block.
+- **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
@@ -150,6 +153,7 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 | `Commands (auditd)` | 24 h | Programs per agent, commands by user (auid/uid), command lines, base64 hits (119950). Only unsilenced commands; the rest is in `wazuh-archives-*` |
 | `File integrity (FIM)` | 24 h | Event types, changed paths, events with hash |
 | `SCA (CIS hardening)` | 24 h | Pass/fail ratio, results per CIS policy, failed checks per agent |
+| `Web traffic` | 24 h | Requests over time by status, status codes, top clients and URLs (every request, from `wazuh-archives-*`); web attacks over time, attacking IPs, attacked URLs, attack events |
 | `Vulnerabilities` | 7 d (KEV) | Severity, CVEs per agent, top packages, KEV CVEs, Critical/High list by CVSS. The inventory has no time field, so it always shows the current state |
 
 **`SOC Overview` contents:**
@@ -171,6 +175,7 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 | `wazuh-alert-volume` | `alert_count`, `max_level` | An agent suddenly producing more or higher-level alerts than usual |
 | `wazuh-command-volume` | `command_count`, `distinct_programs` | A burst of commands / unusual programs (webshell, hands-on-keyboard attacker); only unsilenced commands count |
 | `wazuh-failed-logins` | `failed_login_count`, `distinct_source_ips` | Brute force (count) and password spraying (many source IPs) |
+| `wazuh-web-traffic` | `request_count`, `distinct_client_ips`, `distinct_urls` (archives) | Request floods, scans / crawling (many URLs), traffic from unusually many clients |
 
 Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
 

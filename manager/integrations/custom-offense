@@ -92,6 +92,9 @@ def process(alert, db, now):
     agent = (alert.get("agent") or {}).get("name", "")
     out = []
     db.execute("DELETE FROM ev WHERE ts < ?", (now - WINDOW,))
+    if alert.get("id") and db.execute("SELECT 1 FROM ev WHERE alert_id=? LIMIT 1",
+                                      (alert["id"],)).fetchone():
+        return []  # same alert delivered by two <integration> blocks
     for etype, entity in sorted(entities(alert)):
         db.execute("INSERT INTO ev VALUES (?,?,?,?,?,?,?,?,?)",
                    (etype, entity, now, rule.get("id"), int(rule.get("level", 0)),
@@ -169,8 +172,10 @@ def selftest():
     db = db_open(os.path.join(d, "t.db"))
     ag = {"id": "001", "name": "web01", "ip": "10.0.0.5"}
 
+    n = iter(range(10**6))
+
     def A(rid, lvl, tac=None, **data):
-        return {"id": f"a{rid}", "agent": ag, "data": data,
+        return {"id": f"a{rid}-{next(n)}", "agent": ag, "data": data,
                 "rule": {"id": rid, "level": lvl, "description": f"r{rid}", "groups": ["x"],
                          "mitre": {"tactic": tac or []}}}
 
@@ -191,6 +196,11 @@ def selftest():
     assert len(off) == 1 and off[0]["offense"]["score"] == 10 + 10 + 12 + 10, off
     assert "srcip 1.2.3.4" in off[0]["offense"]["summary"]
     assert len(r) == 1 and off[0]["offense"]["related_entities"] == ["agent web01"], r
+    # the same alert delivered twice (two <integration> blocks) counts once
+    dup = A("31104", 6, srcip="5.5.5.5"); dup["agent"] = {"id": "000"}
+    process(dup, db, t + 32)
+    assert process(dup, db, t + 33) == [] and db.execute(
+        "SELECT count(*) FROM ev WHERE alert_id=?", (dup["id"],)).fetchone()[0] == 1
     # cooldown: same entity does not re-fire without escalation
     assert not [e for e in process(A("5716", 5, srcip="1.2.3.4"), db, t + 40)
                 if e["offense"]["entity_type"] == "srcip"]

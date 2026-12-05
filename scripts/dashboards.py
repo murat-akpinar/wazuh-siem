@@ -61,6 +61,31 @@ def pie(oid, title, field, q="", idx=ALERTS, size=12):
                [COUNT, terms("2", field, size, "segment")], q, idx)
 
 
+def bars(oid, title, q="", idx=ALERTS, split=None):
+    """Count over time (auto interval), optionally stacked by a terms field."""
+    aggs = [COUNT, {"id": "2", "enabled": True, "type": "date_histogram", "schema": "segment",
+                    "params": {"field": "timestamp", "interval": "auto", "min_doc_count": 1,
+                               "extended_bounds": {}}}]
+    if split:
+        aggs.append(terms("3", split, 8, "group"))
+    axis = {"id": "ValueAxis-1", "name": "LeftAxis-1", "type": "value", "position": "left",
+            "show": True, "style": {}, "scale": {"type": "linear", "mode": "normal"},
+            "labels": {"show": True, "rotate": 0, "filter": False, "truncate": 100},
+            "title": {"text": "Count"}}
+    params = {"type": "histogram", "addTooltip": True, "addLegend": bool(split),
+              "legendPosition": "right", "times": [], "addTimeMarker": False,
+              "grid": {"categoryLines": False},
+              "categoryAxes": [{"id": "CategoryAxis-1", "type": "category", "position": "bottom",
+                                "show": True, "style": {}, "scale": {"type": "linear"},
+                                "labels": {"show": True, "filter": True, "truncate": 100},
+                                "title": {}}],
+              "valueAxes": [axis],
+              "seriesParams": [{"show": True, "type": "histogram", "mode": "stacked",
+                                "data": {"label": "Count", "id": "1"}, "valueAxis": "ValueAxis-1",
+                                "drawLinesBetweenPoints": True, "showCircles": True}]}
+    return vis(oid, title, "histogram", params, aggs, q, idx)
+
+
 def dashboard(oid, title, rows, objs, patterns, time_from="now-24h", refresh=False):
     """rows: list of rows, each a list of (object, width); heights per object type."""
     panels, refs, y = [], [], 0
@@ -181,6 +206,25 @@ def build():
         "vuln-overview", "Vulnerabilities",
         [[(v1, 16), (v2, 16), (v3, 16)], [(v5, 48)], [(v4, 48)]],
         [v1, v2, v3, v4, v5], [ALERTS, VULNS], time_from="now-7d")
+    # --- Web traffic: every request (archives, level-0 included) + web attack alerts
+    req, atk = "decoder.name:web-accesslog", "rule.groups:web and rule.groups:attack"
+    w1 = bars("web-requests", "Web Requests over time (by status)", req, ARCHIVES, "data.id")
+    w2 = pie("web-status", "Web Status codes", "data.id", req, ARCHIVES)
+    w3 = table("web-clients", "Web Top clients", ["data.srcip", "agent.name"], req, ARCHIVES,
+               sizes=[20, 5])
+    w4 = table("web-urls", "Web Top URLs", ["data.url", "data.id"], req, ARCHIVES, sizes=[20, 3])
+    w5 = bars("web-attacks-time", "Web Attacks over time (by rule)", atk, split="rule.description")
+    w6 = table("web-attackers", "Web Attacking IPs", ["data.srcip", "rule.description"], atk,
+               sizes=[20, 5])
+    w7 = table("web-attacked-urls", "Web Attacked URLs", ["data.url", "data.srcip"], atk,
+               sizes=[20, 5])
+    w8 = search("web-attack-events", "Web Attack events", atk,
+                ["agent.name", "data.srcip", "data.protocol", "data.url", "data.id",
+                 "rule.description"])
+    out["web"] = dashboard("web-overview", "Web traffic",
+                           [[(w1, 48)], [(w2, 16), (w3, 16), (w4, 16)], [(w5, 48)],
+                            [(w6, 24), (w7, 24)], [(w8, 48)]],
+                           [w1, w2, w3, w4, w5, w6, w7, w8], [ALERTS, ARCHIVES])
     return out
 
 
