@@ -1,9 +1,9 @@
 #!/bin/sh
-# Kural regresyon testi: tests/*.log dosyalarını çalışan manager'da wazuh-logtest'ten geçirir,
-# tests/*.expect içindeki her kural ID'sinin tetiklendiğini doğrular.
-# Kullanım (compose dizininde): sh test.sh
+# Rule regression test: runs tests/*.log through wazuh-logtest on the running manager and
+# checks that every rule ID in tests/*.expect fires.
+# Usage (from the repo root): sh scripts/test.sh
 set -eu
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 fail=0
 for log in tests/*.log; do
   exp=${log%.log}.expect

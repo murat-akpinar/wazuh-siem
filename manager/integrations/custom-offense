@@ -121,8 +121,8 @@ def process(alert, db, now):
             "agents": agents, "top_rules": [f"{rid}: {d}" for rid, (_, d) in top],
             "alert_ids": [r[4] for r in rows if r[4]][-MAX_IDS:],
             "first_seen": int(rows[0][6]), "last_seen": int(now),
-            "summary": f"{etype} {entity}: {len(rows)} alarm, {len(rules)} kural, "
-                       f"{len(tac)} taktik ({', '.join(tac) or '-'}), skor {score}",
+            "summary": f"{etype} {entity}: {len(rows)} alerts, {len(rules)} rules, "
+                       f"{len(tac)} tactics ({', '.join(tac) or '-'}), score {score}",
         }, "_agent": alert.get("agent") if len(agents) == 1 else None})
     db.commit()
     if len(out) > 1:  # one alert pushed several entities over: report a single offense
@@ -131,7 +131,7 @@ def process(alert, db, now):
         out.sort(key=lambda e: (-e["offense"]["score"], prio[e["offense"]["entity_type"]]))
         rel = [f'{e["offense"]["entity_type"]} {e["offense"]["entity"]}' for e in out[1:]]
         out[0]["offense"]["related_entities"] = rel
-        out[0]["offense"]["summary"] += f" | ilişkili: {', '.join(rel)}"
+        out[0]["offense"]["summary"] += f" | related: {', '.join(rel)}"
         out = out[:1]
     return out
 

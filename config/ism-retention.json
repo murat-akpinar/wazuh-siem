@@ -1,6 +1,6 @@
 {
   "policy": {
-    "description": "Proje: wazuh-alerts / wazuh-archives indeksleri 90 gün sonra silinir",
+    "description": "Project: wazuh-alerts / wazuh-archives indices are deleted after 90 days",
     "default_state": "hot",
     "states": [
       {"name": "hot", "actions": [],

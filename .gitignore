@@ -1,2 +1,6 @@
 config/wazuh_indexer_ssl_certs/
 tmp/
+CLAUDE.md
+.claude/
+todo.md
+cliff.toml

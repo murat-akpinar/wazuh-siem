@@ -1,23 +1,23 @@
-<!-- Korelasyon kuralları. ID 119910-119929. Kaynak kural ID'leri Wazuh 4.14 ruleset'inden doğrulandı. -->
+<!-- Correlation rules. ID 119910-119929. Source rule IDs verified against the Wazuh 4.14 ruleset. -->
 <group name="local,correlation,">
 
-  <!-- Aynı IP'den SSH brute force (5763), ardından 5 dk içinde başarılı giriş (5715) -->
+  <!-- SSH brute force (5763) followed by a successful login (5715) from the same IP within 5 min -->
   <rule id="119910" level="13" timeframe="300">
     <if_sid>5715</if_sid>
     <if_matched_sid>5763</if_matched_sid>
     <same_source_ip />
-    <description>SSH brute force sonrası başarılı giriş: $(srcip)</description>
+    <description>Successful SSH login after brute force: $(srcip)</description>
     <mitre>
       <id>T1110</id>
       <id>T1078</id>
     </mitre>
   </rule>
 
-  <!-- Kara listedeki IP'den herhangi bir başarılı giriş (snippets/ruleset-lists.xml gerekli) -->
+  <!-- Any successful login from a blocklisted IP (requires snippets/ruleset-lists.xml) -->
   <rule id="119911" level="12">
     <if_group>authentication_success</if_group>
     <list field="srcip" lookup="address_match_key">etc/lists/blocklist-ip</list>
-    <description>Kara listedeki IP'den başarılı giriş: $(srcip)</description>
+    <description>Successful login from blocklisted IP: $(srcip)</description>
   </rule>
 
 </group>

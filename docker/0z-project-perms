@@ -1,6 +1,6 @@
 #!/usr/bin/with-contenv sh
-# 0-wazuh-init'ten sonra çalışır: kopyalanan proje dosyaları root:root kalıyor,
-# wazuh kullanıcısının okuyup (grup dizinlerine merged.mg) yazabilmesi için düzelt.
+# Runs after 0-wazuh-init: copied project files end up root:root; fix ownership so the
+# wazuh user can read them and write merged.mg into the group directories.
 W=/var/ossec
 chown -R wazuh:wazuh $W/etc/rules $W/etc/decoders $W/etc/lists $W/etc/shared
 chown root:wazuh $W/integrations/custom-offense && chmod 750 $W/integrations/custom-offense

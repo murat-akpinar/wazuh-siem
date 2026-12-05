@@ -1,11 +1,11 @@
-<!-- Komut calistirma kurallari. ID 119950-119969. 80792 = auditd "command" (audit-keys). -->
+<!-- Command execution rules. ID 119950-119969. 80792 = auditd "command" (audit-keys). -->
 <group name="local,audit,audit_command,">
 
-  <!-- base64 ikilisinin calistirilmasi (gizlenmis payload gostergesi) -->
+  <!-- base64 binary executed (indicator of an obfuscated payload) -->
   <rule id="119950" level="8">
     <if_sid>80792</if_sid>
     <field name="audit.exe" type="pcre2">(?i)/base64$</field>
-    <description>base64 calistirildi (olasi gizlenmis komut): $(audit.execve.a1)</description>
+    <description>base64 executed (possible obfuscated command): $(audit.execve.a1)</description>
     <mitre>
       <id>T1140</id>
       <id>T1027</id>

@@ -1,13 +1,13 @@
-# Resmi manager imajı + proje dosyaları.
-# İmajın kendi init'i (/etc/cont-init.d/0-wazuh-init) /wazuh-config-mount/* içeriğini
-# her açılışta /var/ossec üzerine kopyalar; volume'lar dolu olsa bile güncel kalır.
+# Official manager image + project files.
+# The image's own init (/etc/cont-init.d/0-wazuh-init) copies /wazuh-config-mount/* onto
+# /var/ossec on every start, so files stay current even when volumes are populated.
 ARG WAZUH_VERSION
 FROM wazuh/wazuh-manager:${WAZUH_VERSION} AS base
 COPY manager/ /wazuh-config-mount/
 COPY config/wazuh_cluster/wazuh_manager.conf /wazuh-config-mount/etc/ossec.conf
 COPY --chmod=755 docker/0z-project-perms /etc/cont-init.d/0z-project-perms
 
-# Doğrulama aşaması (son imaja girmez): offense self-test + ossec.conf/kural/decoder sözdizimi
+# Validation stage (not part of the final image): offense self-test + ossec.conf/rule/decoder syntax
 FROM base AS check
 RUN /wazuh-config-mount/integrations/custom-offense --selftest && \
     T=/var/ossec/data_tmp && \

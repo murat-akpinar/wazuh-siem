@@ -38,7 +38,7 @@ Kutudan çıkan Wazuh çok alarm üretir ama tek başına bir hikâye anlatmaz:
 | FIM | Genel dosya değişikliği alarmı | Webshell, `authorized_keys`, `hosts` için özel kurallar |
 | Kural yönetimi | Container içinde elle düzenleme | Git'te; imaja gömülü, her açılışta uygulanır |
 | Kural doğrulama | Hata analysisd açılışta çıkar | Build aşamasında; bozuk kural imaj üretmez |
-| Test | Yok | `test.sh` ile wazuh-logtest regresyonu |
+| Test | Yok | `scripts/test.sh` ile wazuh-logtest regresyonu |
 | Ajan grupları | Elle oluşturulur | `linux` / `windows` grupları repodan dağıtılır |
 | Veri saklama | Sınırsız (disk dolar) | 90 günlük ISM politikası |
 | Wazuh kaynak kodu | — | Değişmedi; sürüm güncellemesi `.env`'de tek satır |
@@ -71,20 +71,20 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 ### Diğer
 - **Komut izleme:** `agent-setup/linux-audit.rules` her `execve`'yi auditd ile kaydeder; 119950 gibi kurallar buna dayanır.
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
-- **Saklama:** `ism.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
+- **Saklama:** `scripts/ism.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
 - **Resmi imaj + üstüne kopya:** Kendi Wazuh imajımızı derlemek yerine resmi imajın `/wazuh-config-mount/` mekanizması kullanılır. Wazuh sürüm güncellemesi `.env`'de tek satırdır.
 - **Build'de doğrulama:** `Dockerfile`'daki `check` aşaması offense self-test ve `wazuh-analysisd -t` çalıştırır. Bozuk kural imajı kırar, sunucuyu değil.
-- **Neyin asla susturulmayacağı yazılı:** Gürültü azaltılırken auditd ayar değişikliği, sudo, dosya silme, indirme/tünel komutları (`curl`, `wget`, `nc`, `python`…) ve proje kuralları susturulmaz; bunlar güncel saldırı tekniklerinin izleridir (ayrıntı: `todo.md`).
+- **Neyin asla susturulmayacağı yazılı:** Gürültü azaltılırken auditd ayar değişikliği, sudo, dosya silme, indirme/tünel komutları (`curl`, `wget`, `nc`, `python`…) ve proje kuralları susturulmaz; bunlar güncel saldırı tekniklerinin izleridir.
 
 ## Kurulum
 ```sh
 docker compose -f generate-indexer-certs.yml run --rm generator   # ilk sefer: sertifikalar
 docker compose build      # offense self-test + kural sözdizimi kontrolü dahil
 docker compose up -d
-sh ism.sh                 # bir kere: 90 gün saklama politikası
-sh test.sh                # kural regresyon testi
+sh scripts/ism.sh              # bir kere: 90 gün saklama politikası
+sh scripts/test.sh             # kural regresyon testi
 ```
 Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword`.
 
@@ -103,15 +103,42 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
+scripts/          → test.sh (kural regresyonu), ism.sh (90 gün saklama)
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
+
+## Portlar ve firewall
+
+Ajanlar manager'a **yalnızca giden** bağlantı açar; manager ajana bağlanmaz. Ajan makinelerinde gelen port açmaya gerek yok.
+
+| Port | Yön | Servis | Kim erişmeli |
+|---|---|---|---|
+| 1514/tcp | ajan → manager | Olay gönderimi (şifreli) | Tüm ajanlar |
+| 1515/tcp | ajan → manager | Ajan kaydı (`wazuh-authd`) | Tüm ajanlar, sadece kayıt sırasında |
+| 443/tcp | tarayıcı → dashboard | Web panel | Analistler |
+| 55000/tcp | → manager API | Wazuh API | Sadece yönetim ağı |
+| 9200/tcp | → indexer | OpenSearch API | Sadece yönetim ağı (dışarı açma) |
+| 514/udp | cihaz → manager | Syslog | Compose'da yayınlı ama `ossec.conf`'ta syslog dinleyicisi yok; ağ cihazı eklenene kadar kapalı tut |
+
+Manager sunucusunda örnek (ajan ağı `10.0.0.0/24`, yönetim ağı `10.0.1.0/24`):
+```sh
+# Ubuntu (ufw)
+sudo ufw allow from 10.0.0.0/24 to any port 1514,1515 proto tcp
+sudo ufw allow from 10.0.1.0/24 to any port 443,55000,9200 proto tcp
+
+# Rocky/RHEL (firewalld)
+sudo firewall-cmd --permanent --new-zone=wazuh-agents
+sudo firewall-cmd --permanent --zone=wazuh-agents --add-source=10.0.0.0/24 --add-port={1514,1515}/tcp
+sudo firewall-cmd --reload
+```
+> Docker yayınlanan portlarda ufw'yi atlar (iptables'a kendi kuralını yazar). Erişimi gerçekten kısıtlamak için ya `DOCKER-USER` zincirine kural yaz ya da `docker-compose.yml`'de portu belirli IP'ye bağla (`"127.0.0.1:9200:9200"`).
 
 ## Panel filtreleri
 - Offense'ler: `rule.groups:offense`
 - Proje kuralları: `rule.id:[119900 TO 119999]`
 
 ## Yol haritası
-Gürültü ayarı, CISA KEV ile CVE önceliklendirme, hazır paneller ve bildirimler, webshell komut tespiti, Windows/Sysmon. Ayrıntı: [`todo.md`](todo.md).
+Gürültü ayarı, CISA KEV ile CVE önceliklendirme, hazır paneller ve bildirimler, webshell komut tespiti, Windows/Sysmon.
 
 ## Lisans
 GPL-2.0. `config/` [wazuh-docker](https://github.com/wazuh/wazuh-docker)'dan alınmıştır.

@@ -1,5 +1,5 @@
-# wazuh-docker v4.14.9 single-node tabanlı. Manager imajı Dockerfile'dan build edilir
-# (proje kuralları/ossec.conf gömülü).
+# Based on wazuh-docker v4.14.9 single-node. The manager image is built from the Dockerfile
+# (project rules/ossec.conf baked in).
 services:
   wazuh.manager:
     image: wazuh-manager-custom:${WAZUH_VERSION}

@@ -38,7 +38,7 @@ Out of the box, Wazuh produces a lot of alerts but doesn't tell a story on its o
 | FIM | Generic file-change alerts | Dedicated rules for webshells, `authorized_keys`, `hosts` |
 | Rule management | Manual edits inside the container | In git; baked into the image, applied on every start |
 | Rule validation | Errors show up when analysisd starts | At build time; a broken rule produces no image |
-| Tests | None | wazuh-logtest regression via `test.sh` |
+| Tests | None | wazuh-logtest regression via `scripts/test.sh` |
 | Agent groups | Created by hand | `linux` / `windows` groups shipped from the repo |
 | Retention | Unlimited (disk fills up) | 90-day ISM policy |
 | Wazuh source code | — | Unchanged; upgrading is one line in `.env` |
@@ -71,20 +71,20 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 ### Other
 - **Command monitoring:** `agent-setup/linux-audit.rules` logs every `execve` with auditd; rules like 119950 rely on it.
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
-- **Retention:** `ism.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
+- **Retention:** `scripts/ism.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
 - **Official image + copy on top:** instead of building our own Wazuh image, we use the official image's `/wazuh-config-mount/` mechanism. Upgrading Wazuh is one line in `.env`.
 - **Validation at build time:** the `check` stage in the `Dockerfile` runs the offense self-test and `wazuh-analysisd -t`. A broken rule breaks the image, not the server.
-- **What must never be silenced is written down:** while tuning noise, auditd config changes, sudo, file deletion, download/tunnel commands (`curl`, `wget`, `nc`, `python`…) and project rules are never silenced; they're the traces of current attack techniques (details in `todo.md`).
+- **What must never be silenced is written down:** while tuning noise, auditd config changes, sudo, file deletion, download/tunnel commands (`curl`, `wget`, `nc`, `python`…) and project rules are never silenced; they're the traces of current attack techniques.
 
 ## Setup
 ```sh
 docker compose -f generate-indexer-certs.yml run --rm generator   # first run: certificates
 docker compose build      # includes offense self-test + rule syntax check
 docker compose up -d
-sh ism.sh                 # once: 90-day retention policy
-sh test.sh                # rule regression test
+sh scripts/ism.sh              # once: 90-day retention policy
+sh scripts/test.sh             # rule regression test
 ```
 Dashboard: `https://<server>` · user `admin` · password `SecretPassword`.
 
@@ -103,15 +103,42 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → files to install on agents (auditd rules)
+scripts/          → test.sh (rule regression), ism.sh (90-day retention)
 tests/            → sample logs + expected rule IDs
 ```
+
+## Ports and firewall
+
+Agents only open **outbound** connections to the manager; the manager never connects to agents. No inbound ports are needed on agent hosts.
+
+| Port | Direction | Service | Who needs access |
+|---|---|---|---|
+| 1514/tcp | agent → manager | Event forwarding (encrypted) | All agents |
+| 1515/tcp | agent → manager | Agent enrollment (`wazuh-authd`) | All agents, only while enrolling |
+| 443/tcp | browser → dashboard | Web UI | Analysts |
+| 55000/tcp | → manager API | Wazuh API | Management network only |
+| 9200/tcp | → indexer | OpenSearch API | Management network only (don't expose) |
+| 514/udp | device → manager | Syslog | Published in compose, but `ossec.conf` has no syslog listener; keep closed until network devices are added |
+
+Example on the manager host (agent network `10.0.0.0/24`, management network `10.0.1.0/24`):
+```sh
+# Ubuntu (ufw)
+sudo ufw allow from 10.0.0.0/24 to any port 1514,1515 proto tcp
+sudo ufw allow from 10.0.1.0/24 to any port 443,55000,9200 proto tcp
+
+# Rocky/RHEL (firewalld)
+sudo firewall-cmd --permanent --new-zone=wazuh-agents
+sudo firewall-cmd --permanent --zone=wazuh-agents --add-source=10.0.0.0/24 --add-port={1514,1515}/tcp
+sudo firewall-cmd --reload
+```
+> Docker bypasses ufw for published ports (it writes its own iptables rules). To really restrict access, add rules to the `DOCKER-USER` chain or bind the port to a specific IP in `docker-compose.yml` (`"127.0.0.1:9200:9200"`).
 
 ## Dashboard filters
 - Offenses: `rule.groups:offense`
 - Project rules: `rule.id:[119900 TO 119999]`
 
 ## Roadmap
-Noise tuning, CVE prioritization with CISA KEV, ready-made dashboards and notifications, webshell command detection, Windows/Sysmon. Details: [`todo.md`](todo.md) (Turkish).
+Noise tuning, CVE prioritization with CISA KEV, ready-made dashboards and notifications, webshell command detection, Windows/Sysmon.
 
 ## License
 GPL-2.0. `config/` is taken from [wazuh-docker](https://github.com/wazuh/wazuh-docker).

@@ -1,11 +1,11 @@
-<!-- IOC kuralları. ID 119940-119949. Varsayılan 0999-malicious-ioc-rules.xml kalıbı. -->
+<!-- IOC rules. ID 119940-119949. Follows the stock 0999-malicious-ioc-rules.xml pattern. -->
 <group name="local,malware,">
 
-  <!-- FIM'de bilinen zararlı SHA256 (proje IOC listesi) -->
+  <!-- Known malicious SHA256 seen by FIM (project IOC list) -->
   <rule id="119940" level="13">
     <if_sid>554,550</if_sid>
     <list field="sha256" lookup="match_key">etc/lists/malware-hashes</list>
-    <description>Bilinen zararlı hash tespit edildi: $(file)</description>
+    <description>Known malicious hash detected: $(file)</description>
     <mitre>
       <id>T1204.002</id>
     </mitre>
