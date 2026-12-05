@@ -6,6 +6,7 @@
 #   sh scripts/setup.sh
 set -eu
 cd "$(dirname "$0")/.."
+[ -f .env ] && { set -a; . ./.env; set +a; }  # cron and manual runs get no compose env
 U=${INDEXER_URL:-https://localhost:9200} D=${DASHBOARD_URL:-https://localhost}
 A="admin:${INDEXER_PASSWORD:-SecretPassword}"
 

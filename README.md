@@ -114,15 +114,26 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **What must never be silenced is written down:** while tuning noise, auditd config changes, sudo, file deletion, download/tunnel commands (`curl`, `wget`, `nc`, `python`…) and project rules are never silenced; they're the traces of current attack techniques.
 
 ## Setup
+Needs: Docker Engine + the Compose plugin ([official install](https://docs.docker.com/engine/install/ubuntu/)), 4 CPU, 8 GB RAM, ~40 GB disk (the vulnerability feed is ~14 GB). The CPU must support x86-64-v2: on Proxmox/KVM's old default type (`kvm64`/`qemu64`) the certificate generator dies with "CPU does not support x86-64-v2"; set the VM CPU type to `host`.
 ```sh
+cp .env.example .env     # first run: version + passwords (defaults until you change them)
 docker compose -f generate-indexer-certs.yml run --rm generator   # first run: certificates
 docker compose build      # includes offense self-test + rule syntax check
 docker compose up -d      # wazuh.setup (one-shot) loads retention policy + dashboards
 sh scripts/test.sh             # rule regression test
 ```
-Dashboard: `https://<server>` · user `admin` · password `SecretPassword`.
+Dashboard: `https://<server>` · user `admin` · password `INDEXER_PASSWORD` from `.env` (default `SecretPassword`).
 
-> ⚠️ The passwords are the official wazuh-docker defaults and this repo is meant for a lab. **Change them** on any internet-facing server.
+Passwords live only in `.env` (not in git). To change them: edit `.env`, then `sh scripts/set-passwords.sh` on the running stack. It also removes the demo users and can create a personal dashboard user (`SOC_USER`) whose password you then change in the UI (user menu → Reset password). Don't change `admin` in the UI: filebeat, the integrations and the backup log in as `admin` with the `.env` password.
+
+Linux agent (Ubuntu/Debian; same version as the manager, a newer agent is refused):
+```sh
+curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
+echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1
+sudo apt-mark hold wazuh-agent && sudo systemctl enable --now wazuh-agent
+```
+In LXC containers auditd does not run: no command monitoring and no whodata (the agent logs "Who-data engine could not start" and FIM falls back to real-time); logs, FIM, SCA, inventory and vulnerability scanning work.
 
 Command monitoring on Linux agents:
 ```sh

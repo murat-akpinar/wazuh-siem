@@ -4,3 +4,4 @@ CLAUDE.md
 .claude/
 todo.md
 cliff.toml
+.env

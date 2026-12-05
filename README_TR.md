@@ -103,15 +103,26 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Neyin asla susturulmayacağı yazılı:** Gürültü azaltılırken auditd ayar değişikliği, sudo, dosya silme, indirme/tünel komutları (`curl`, `wget`, `nc`, `python`…) ve proje kuralları susturulmaz; bunlar güncel saldırı tekniklerinin izleridir.
 
 ## Kurulum
+Gereken: Docker Engine + Compose eklentisi ([resmi kurulum](https://docs.docker.com/engine/install/ubuntu/)), 4 CPU, 8 GB RAM, ~40 GB disk (zafiyet feed'i ~14 GB). CPU x86-64-v2 desteklemeli: Proxmox/KVM'nin eski varsayılan tipinde (`kvm64`/`qemu64`) sertifika üreticisi "CPU does not support x86-64-v2" ile düşer, VM CPU tipini `host` yap.
 ```sh
+cp .env.example .env     # ilk sefer: sürüm + parolalar (değiştirene kadar varsayılanlar)
 docker compose -f generate-indexer-certs.yml run --rm generator   # ilk sefer: sertifikalar
 docker compose build      # offense self-test + kural sözdizimi kontrolü dahil
 docker compose up -d      # wazuh.setup (tek seferlik) saklama politikası + panoları yükler
 sh scripts/test.sh             # kural regresyon testi
 ```
-Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword`.
+Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `.env`'deki `INDEXER_PASSWORD` (varsayılan `SecretPassword`).
 
-> ⚠️ Parolalar resmi wazuh-docker varsayılanlarıdır ve bu repo lab içindir. Dışarıya açık bir sunucuda **mutlaka değiştir**.
+Parolalar sadece `.env`'de (git'e girmez). Değiştirmek için `.env`'i düzenle, sonra çalışan stack'te `sh scripts/set-passwords.sh`. Betik demo kullanıcıları da siler ve isteğe bağlı kişisel panel kullanıcısı (`SOC_USER`) açar; onun parolasını panelden değiştirirsin (kullanıcı menüsü → Reset password). `admin`'i panelden değiştirme: filebeat, entegrasyonlar ve yedek `admin` ile `.env` parolasıyla bağlanıyor.
+
+Linux ajanı (Ubuntu/Debian; sürüm manager'la aynı olmalı, yenisi reddedilir):
+```sh
+curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
+echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1
+sudo apt-mark hold wazuh-agent && sudo systemctl enable --now wazuh-agent
+```
+LXC container'larında auditd çalışmaz: komut izleme ve whodata olmaz (ajan "Who-data engine could not start" yazar, FIM real-time'a düşer); log, FIM, SCA, envanter ve zafiyet taraması çalışır.
 
 Linux ajanlarında komut izleme:
 ```sh

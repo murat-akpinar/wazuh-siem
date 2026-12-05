@@ -10,6 +10,7 @@
 # data directory would be inconsistent. Copy $BACKUP_DIR off the host.
 set -eu
 cd "$(dirname "$0")/.."
+[ -f .env ] && { set -a; . ./.env; set +a; }  # cron and manual runs get no compose env
 B=${BACKUP_DIR:-/var/backups/wazuh} KEEP=${KEEP:-7}
 U=${INDEXER_URL:-https://localhost:9200} A="admin:${INDEXER_PASSWORD:-SecretPassword}"
 mgr=$(docker compose ps -aq wazuh.manager)
