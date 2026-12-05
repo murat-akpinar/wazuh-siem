@@ -24,7 +24,8 @@ MIN_LOGINS = 5      # history needed before IP/host deviations count
 MIN_LOGINS_HOUR = 20  # hours are sparse; need more history before judging them
 LOOKBACK = timedelta(minutes=30)  # first run / lost state
 LOGINS = {"bool": {"filter": [{"term": {"rule.groups": "authentication_success"}},
-                              {"exists": {"field": "data.srcip"}}]}}
+                              {"exists": {"field": "data.srcip"}},
+                              {"exists": {"field": "data.dstuser"}}]}}  # same key as the history
 
 
 def indexer(path, body):
@@ -43,7 +44,7 @@ def login(src):
     """(user, agent id, agent name, srcip, datetime) from an alert _source."""
     d = src.get("data", {})
     ts = datetime.strptime(src["timestamp"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-    return (d.get("dstuser") or d.get("srcuser") or "?", src["agent"]["id"], src["agent"]["name"],
+    return (d["dstuser"], src["agent"]["id"], src["agent"]["name"],
             d["srcip"], ts)
 
 
