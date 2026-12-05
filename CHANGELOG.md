@@ -17,6 +17,7 @@
 - Alert when the web server user runs a program (webshell / RCE, rule 119953)
 - Alert on system binaries written outside the package manager (rule 119933, whodata)
 - Web tunnel and large request rules from nginx request_time/request_length (119987, 119988)
+- Anomaly detector results as Wazuh alerts on the affected server (anomaly-check, rules 119920-119921, SOC panel)
 
 ### 🐛 Bug Fixes
 

@@ -62,6 +62,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119911 | Kara listedeki IP'den başarılı giriş (`lists/blocklist-ip`) |
 | 119912 | Kara listedeki IP'den web isteği |
 | 119913 | Aynı IP'den başarılı web saldırısından (31106) sonra 10 dk içinde başarılı giriş |
+| 119920 / 119921 | Sunucuda anomali (detektör puanı > 0,7 / ≥ 0,9), `integrations/anomaly-check`'ten |
 | 119930 | Web dizinine script dosyası eklendi (webshell) |
 | 119931 | `authorized_keys` değişti (kalıcılık) |
 | 119932 | `hosts` dosyası değişti |
@@ -87,7 +88,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **nginx istek boyutu/süresi (119987/119988):** combined formatın sonuna iki alan ekleyin: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` ve `access_log /var/log/nginx/access.log main;`. Hazır decoder satırı yine çözer.
 - **Load balancer arkasında:** `<istemci IP> - <LB IP> [...]` ile başlayan satır (önce X-Forwarded-For) `srcip` = istemci olarak çözülür (test edildi). X-Forwarded-For zincir taşırsa (`a, b`) decoder ikinci adresi alır; daha sağlamı nginx'te `set_real_ip_from <LB>; real_ip_header X-Forwarded-For;` ile istemciyi `$remote_addr`'a koymak.
 - **Web sunucu logları:** Linux ajanları nginx/apache/httpd access ve error loglarını okur (`manager/etc/shared/linux/agent.conf`); hazır web kuralları (SQLi, XSS, traversal, tarayıcılar) çalışır. Web sunucusu Docker'daysa log dizinini host'ta aynı yola bağlayın (ör. `/var/log/nginx`) ya da o dizin için `<localfile>` ekleyin. Web saldırı alarmları (seviye 6) ikinci bir `<integration>` bloğuyla offense motoruna da gider.
-- **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
+- **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting). Her detektör her sunucunun kendi normalini öğrenir (`agent.name`'e göre bölünmüş); `manager/integrations/anomaly-check` (10 dakikada bir) sonuçları o sunucuya ait alarma çevirir. Böylece Threat Hunting'de, `SOC Overview` anomali panelinde ve offense motorunda görünürler (seviye 8: ajan üzerinde ek sinyal, tek başına saldırı değil). Yeni detektör ilk sonuç için ~5,5 saat veri ister.
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları

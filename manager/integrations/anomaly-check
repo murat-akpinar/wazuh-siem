@@ -1,0 +1,116 @@
+#!/var/ossec/framework/python/bin/python3
+"""OpenSearch anomaly detector results -> Wazuh alerts (rules 119920-119921). The detectors
+(config/anomaly/) split by agent.name, so each result names a server; this sends one event
+per anomaly into analysisd, routed to that agent, so it shows in Threat Hunting / SOC
+dashboards and feeds the offense engine. Stdlib only. Run every 10 min by a command wodle.
+
+Self-test: anomaly-check --selftest
+"""
+import base64
+import json
+import os
+import socket
+import ssl
+import sys
+import urllib.request
+
+SOCK = "/var/ossec/queue/sockets/queue"
+KEYS = "/var/ossec/etc/client.keys"
+STATE = "/var/ossec/var/anomaly-check.last"   # execution_end_time (ms) of the last result sent
+MIN_GRADE = 0.7
+LOOKBACK_MS = 30 * 60 * 1000                  # first run / lost state
+
+
+def indexer(path, body):
+    url = os.environ["INDEXER_URL"].strip("\"'") + path
+    auth = base64.b64encode(
+        f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
+    ctx = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return json.load(r)
+
+
+def agent_ids():
+    """{name: id} from client.keys (id name ip key)."""
+    ids = {"wazuh.manager": "000"}
+    with open(KEYS) as f:
+        for line in f:
+            p = line.split()
+            if len(p) >= 2 and not p[1].startswith(("#", "!")):
+                ids[p[1]] = p[0]
+    return ids
+
+
+def events(hits, detectors, ids):
+    for h in hits:
+        s = h["_source"]
+        ent = {e.get("name"): e.get("value") for e in s.get("entity") or []}
+        agent = ent.get("agent.name", "wazuh.manager")
+        yield {"_agent": {"id": ids.get(agent, "000"), "name": agent}, "anomaly": {
+            "detector": detectors.get(s["detector_id"], s["detector_id"]),
+            "agent": agent,
+            "grade": f"{s['anomaly_grade']:.2f}",  # string: analysisd prints floats as 0.930000
+            "confidence": f"{s.get('confidence', 0):.2f}",
+            "features": ", ".join(f"{f['feature_name']}={round(f.get('data', 0), 1)}"
+                                  for f in s.get("feature_data") or []),
+            "start": s.get("data_start_time"),
+            "end": s.get("data_end_time"),
+        }}
+
+
+def send(event):
+    agent = event.pop("_agent")
+    loc = f"[{agent['id']}] ({agent['name']}) any".replace("|", "||").replace(":", "|:")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(f"1:{loc}->anomaly-check:{json.dumps(event)}".encode())
+    s.close()
+
+
+def selftest():
+    hits = [{"_source": {"detector_id": "d1", "anomaly_grade": 0.8312, "confidence": 0.95,
+                         "entity": [{"name": "agent.name", "value": "web01"}],
+                         "feature_data": [{"feature_name": "command_count", "data": 412.0},
+                                          {"feature_name": "distinct_programs", "data": 37.0}],
+                         "data_start_time": 1, "data_end_time": 2}},
+            {"_source": {"detector_id": "d2", "anomaly_grade": 1.0}}]
+    a, b = events(hits, {"d1": "wazuh-command-volume"}, {"web01": "007"})
+    assert a["_agent"] == {"id": "007", "name": "web01"}, a
+    assert a["anomaly"]["detector"] == "wazuh-command-volume" and a["anomaly"]["grade"] == "0.83", a
+    assert a["anomaly"]["features"] == "command_count=412.0, distinct_programs=37.0", a
+    assert b["_agent"]["id"] == "000" and b["anomaly"]["detector"] == "d2", b
+    assert b["anomaly"]["grade"] == "1.00" and b["anomaly"]["confidence"] == "0.00", b
+    print("anomaly-check selftest ok")
+
+
+def main():
+    last = None
+    if os.path.exists(STATE):
+        with open(STATE) as f:
+            last = int(f.read().strip() or 0)
+    since = {"gt": last} if last else {"gte": f"now-{LOOKBACK_MS // 60000}m"}
+    res = indexer("/.opendistro-anomaly-results*/_search", {
+        "size": 500, "sort": [{"execution_end_time": "asc"}],
+        "query": {"bool": {"filter": [{"range": {"anomaly_grade": {"gt": MIN_GRADE}}},
+                                      {"range": {"execution_end_time": since}}]}}})
+    hits = res["hits"]["hits"]
+    if not hits:
+        print("anomaly-check: 0 anomalies")
+        return
+    dets = indexer("/_plugins/_anomaly_detection/detectors/_search",
+                   {"size": 100, "query": {"match_all": {}}, "_source": ["name"]})
+    names = {d["_id"]: d["_source"]["name"] for d in dets["hits"]["hits"]}
+    n = 0
+    for ev in events(hits, names, agent_ids()):
+        send(ev)
+        n += 1
+    with open(STATE, "w") as f:
+        f.write(str(hits[-1]["_source"]["execution_end_time"]))
+    print(f"anomaly-check: {n} anomalies sent")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

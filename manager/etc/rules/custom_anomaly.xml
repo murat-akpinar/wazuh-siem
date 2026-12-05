@@ -1,0 +1,19 @@
+<!-- Anomaly detector results sent by integrations/anomaly-check (every 10 min). Each one is
+     routed to the server it is about. Level 8 = feeds the offense engine as one more signal
+     on that agent: an anomaly alone is "unusual", not "attack". ID 119920-119924. -->
+<group name="local,anomaly,">
+
+  <rule id="119920" level="8">
+    <decoded_as>json</decoded_as>
+    <field name="anomaly.detector">\.</field>
+    <field name="anomaly.grade">\.</field>
+    <description>Anomaly on $(anomaly.agent): $(anomaly.detector) grade $(anomaly.grade) ($(anomaly.features))</description>
+  </rule>
+
+  <rule id="119921" level="10">
+    <if_sid>119920</if_sid>
+    <field name="anomaly.grade" type="pcre2">^(0\.9|1\.)</field>
+    <description>Strong anomaly on $(anomaly.agent): $(anomaly.detector) grade $(anomaly.grade) ($(anomaly.features))</description>
+  </rule>
+
+</group>

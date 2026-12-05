@@ -62,6 +62,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119911 | Successful login from a blocklisted IP (`lists/blocklist-ip`) |
 | 119912 | Web request from a blocklisted IP |
 | 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
+| 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119930 | Script file added to a web directory (webshell) |
 | 119931 | `authorized_keys` changed (persistence) |
 | 119932 | `hosts` file changed |
@@ -87,7 +88,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **nginx request size/duration (119987/119988):** append two fields to the combined format: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` and `access_log /var/log/nginx/access.log main;`. The stock decoder still parses the line.
 - **Behind a load balancer:** a log line starting `<client IP> - <LB IP> [...]` (X-Forwarded-For first) decodes with `srcip` = client (tested). If X-Forwarded-For carries a chain (`a, b`), the decoder takes the second address; safer is nginx `set_real_ip_from <LB>; real_ip_header X-Forwarded-For;`, which puts the client in `$remote_addr`.
 - **Web server logs:** Linux agents read nginx/apache/httpd access and error logs (`manager/etc/shared/linux/agent.conf`); the stock web rules (SQLi, XSS, traversal, scanners) apply. Web server in Docker: bind-mount its log dir to the same host path (e.g. `/var/log/nginx`) or add a `<localfile>` for it. Web attack alerts (level 6) also feed the offense engine through a second `<integration>` block.
-- **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
+- **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting). Each detector learns every server's own baseline (split by `agent.name`); `manager/integrations/anomaly-check` (every 10 min) turns results into alerts on that server, so they show in Threat Hunting, the `SOC Overview` anomalies panel and the offense engine (level 8: one more signal on the agent, not an attack by itself). New detectors need ~5.5 h of data before the first result.
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions

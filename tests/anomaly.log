@@ -1,0 +1,1 @@
+{"anomaly":{"detector":"wazuh-command-volume","agent":"web01","grade":"0.83","confidence":"0.95","features":"command_count=412.0, distinct_programs=37.0","start":1,"end":2}}

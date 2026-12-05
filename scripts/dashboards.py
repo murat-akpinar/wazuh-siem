@@ -120,13 +120,17 @@ def build():
     kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971)",
                  ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.ransomware",
                   "data.kev.due_date"])
+    anom = search("soc-anomalies", "SOC Anomalies (per server)", "rule.groups:anomaly",
+                  ["agent.name", "data.anomaly.detector", "data.anomaly.grade",
+                   "data.anomaly.features"])
     lv = pie("soc-levels", "SOC Alert levels", "rule.level", size=16)
     ag = table("soc-top-agents", "SOC Top agents", ["agent.name"], sizes=[10])
     pr = table("soc-project-rules", "SOC Project rules (1199xx)", ["rule.id", "rule.description"],
                "rule.id:1199*", sizes=[30, 1])
     out["soc"] = dashboard("soc-overview", "SOC Overview",
-                           [[(live, 48)], [(off, 48)], [(lv, 16), (ag, 16), (pr, 16)], [(kev, 48)]],
-                           [live, off, kev, lv, ag, pr], [ALERTS, ARCHIVES], refresh=True)
+                           [[(live, 48)], [(off, 48)], [(anom, 48)], [(lv, 16), (ag, 16), (pr, 16)],
+                            [(kev, 48)]],
+                           [live, off, anom, kev, lv, ag, pr], [ALERTS, ARCHIVES], refresh=True)
 
     # --- MITRE ATT&CK: which attack stages are seen, on which agent
     q = "rule.mitre.id:*"

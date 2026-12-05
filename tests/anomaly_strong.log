@@ -1,0 +1,1 @@
+{"anomaly":{"detector":"wazuh-web-traffic","agent":"web01","grade":"1.00","confidence":"0.97","features":"request_count=52000.0, distinct_client_ips=3.0, distinct_urls=4800.0","start":1,"end":2}}
