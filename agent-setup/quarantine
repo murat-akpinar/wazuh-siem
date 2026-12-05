@@ -4,24 +4,25 @@
 Triggered by 119940 (project hash list) and 87105 (VirusTotal). Result lines go to
 active-responses.log in the stock ar_log_json format -> rules 119941 (quarantined) /
 119942 (refused). Refuses: symlinks and non-regular files, a file whose hash no longer
-matches the alert, system directories (a VirusTotal false positive on a system binary would
+matches the alert, hard links, system directories (checked on the real parent) (a VirusTotal false positive on a system binary would
 break the host: alert only, a human decides). Stdlib only. Install on Linux agents:
   install -o root -g wazuh -m 750 quarantine /var/ossec/active-response/bin/
 
 Self-test: quarantine --selftest
 Put back: mv /var/ossec/quarantine/<name> <original path>; chmod/chown as before
 """
+import errno
 import hashlib
 import json
 import os
-import shutil
+import shutil  # selftest only
 import stat
 import sys
 import time
 
 LOG = "/var/ossec/logs/active-responses.log"
 QDIR = "/var/ossec/quarantine"
-SYSTEM = ("/usr/", "/bin/", "/sbin/", "/lib", "/boot/", "/etc/", "/var/ossec/", "/proc/", "/sys/", "/dev/")
+SYSTEM = ("/usr/", "/bin/", "/sbin/", "/lib", "/boot/", "/etc/", "/var/ossec/", "/proc/", "/sys/")
 
 
 def target(alert):
@@ -41,33 +42,69 @@ def digest(fd, algo):
 
 
 def quarantine(path, algo, expected, qdir=QDIR):
-    """-> (result, reason, destination)"""
+    """-> (result, reason, destination). Every step is tied to open fds: the parent directory
+    is resolved by the kernel (a symlinked parent cannot point the move at /usr/bin), the
+    file is opened/renamed/unlinked relative to it, and the inode moved is the one hashed."""
     if not path or not expected or not os.path.isabs(path):
         return "refused", "no path/hash in alert", ""
-    if os.path.normpath(path).startswith(SYSTEM):
-        return "refused", "system directory", ""
+    parent, name = os.path.split(os.path.normpath(path))
     try:
-        # O_NOFOLLOW: a symlink planted at the path is not followed; checks run on the open fd
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return "refused", "file already gone", ""
+        dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
     except OSError as e:
-        return "refused", f"cannot open: {e.strerror}", ""
+        return "refused", f"cannot open directory: {e.strerror}", ""
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return "refused", "not a regular file", ""
-        if digest(fd, algo) != expected.lower():
-            return "refused", "hash changed since the alert", ""
-        os.makedirs(qdir, mode=0o700, exist_ok=True)
-        dest = os.path.join(qdir, f"{time.strftime('%Y%m%d-%H%M%S')}-{expected[:12]}-{os.path.basename(path)}")
-        os.fchmod(fd, 0)
-        # ponytail: path could be swapped between the hash check and the move; the moved
-        # entry is then the attacker's own file, re-hash in quarantine if that matters
-        shutil.move(path, dest)  # rename, or copy+unlink across filesystems (/tmp on tmpfs)
-        return "quarantined", "", dest
+        real = os.readlink(f"/proc/self/fd/{dfd}")  # where the parent really is
+        if (real.rstrip("/") + "/").startswith(SYSTEM) or path.startswith(SYSTEM):
+            return "refused", "system directory", ""
+        try:
+            # O_NOFOLLOW: a symlink planted at the path is not followed
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except FileNotFoundError:
+            return "refused", "file already gone", ""
+        except OSError as e:
+            return "refused", f"cannot open: {e.strerror}", ""
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return "refused", "not a regular file", ""
+            if st.st_nlink > 1:  # a hard link: chmod 000 would hit the other name too
+                return "refused", "hard link", ""
+            if digest(fd, algo) != expected.lower():
+                return "refused", "hash changed since the alert", ""
+            os.makedirs(qdir, mode=0o700, exist_ok=True)
+            qname = f"{time.strftime('%Y%m%d-%H%M%S')}-{expected[:12]}-{name}"
+            dest = os.path.join(qdir, qname)
+            qfd = os.open(qdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fchmod(fd, 0)
+                try:
+                    os.rename(name, qname, src_dir_fd=dfd, dst_dir_fd=qfd)
+                    moved = os.stat(qname, dir_fd=qfd, follow_symlinks=False)
+                    if (moved.st_dev, moved.st_ino) != (st.st_dev, st.st_ino):
+                        return "refused", "file swapped during the move (left in quarantine)", dest
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    # other filesystem (/tmp on tmpfs): copy from the hashed fd, then unlink
+                    # the name only if it still is that inode
+                    out = os.open(qname, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0, dir_fd=qfd)
+                    try:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        while chunk := os.read(fd, 1 << 20):
+                            os.write(out, chunk)
+                    finally:
+                        os.close(out)
+                    cur = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                    if (cur.st_dev, cur.st_ino) != (st.st_dev, st.st_ino):
+                        return "refused", "file swapped during the move (copy in quarantine)", dest
+                    os.unlink(name, dir_fd=dfd)
+            finally:
+                os.close(qfd)
+            return "quarantined", "", dest
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(dfd)
 
 
 def log(rec):
@@ -104,6 +141,11 @@ def selftest():
     assert quarantine("/usr/bin/ls", "sha256", sha, q)[1] == "system directory"
     assert quarantine("/usr/../usr/bin/ls", "sha256", sha, q)[1] == "system directory"
     assert quarantine(d, "sha256", sha, q)[1] == "not a regular file"
+    os.link(f, os.path.join(d, "hl"))
+    assert quarantine(f, "sha256", sha, q)[1] == "hard link"
+    os.unlink(os.path.join(d, "hl"))
+    os.symlink("/usr/bin", os.path.join(d, "sysdir"))  # symlinked parent -> system dir
+    assert quarantine(os.path.join(d, "sysdir", "ls"), "sha256", sha, q)[1] == "system directory"
     r, _, dest = quarantine(f, "sha256", sha.upper(), q)
     assert r == "quarantined" and not os.path.exists(f) and stat.S_IMODE(os.stat(dest).st_mode) == 0
     assert quarantine(f, "sha256", sha, q)[1] == "file already gone"
