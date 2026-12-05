@@ -65,12 +65,16 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119932 | `hosts` dosyası değişti |
 | 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
+| 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
+| 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
 
 Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
 
 ### Diğer
 - **Komut izleme:** `agent-setup/linux-audit.rules` her `execve`'yi auditd ile kaydeder; 119950 gibi kurallar buna dayanır.
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
+- **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
+- **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
 - **Saklama:** `scripts/ism.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
@@ -84,6 +88,7 @@ docker compose -f generate-indexer-certs.yml run --rm generator   # ilk sefer: s
 docker compose build      # offense self-test + kural sözdizimi kontrolü dahil
 docker compose up -d
 sh scripts/ism.sh              # bir kere: 90 gün saklama politikası
+curl -sk -u admin:SecretPassword -X POST "https://localhost/api/saved_objects/_import?overwrite=true" -H "osd-xsrf: true" --form file=@config/dashboards/soc.ndjson   # bir kere: SOC panosu
 sh scripts/test.sh             # kural regresyon testi
 ```
 Panel: `https://<sunucu>` · kullanıcı `admin` · şifre `SecretPassword`.
@@ -134,11 +139,12 @@ sudo firewall-cmd --reload
 > Docker yayınlanan portlarda ufw'yi atlar (iptables'a kendi kuralını yazar). Erişimi gerçekten kısıtlamak için ya `DOCKER-USER` zincirine kural yaz ya da `docker-compose.yml`'de portu belirli IP'ye bağla (`"127.0.0.1:9200:9200"`).
 
 ## Panel filtreleri
+`SOC Pano` panosu (`config/dashboards/soc.ndjson`): canlı görünüm (seviye ≥ 12 veya offense), offense'ler, seviye dağılımı, en çok alarm üreten ajanlar, proje kuralları, KEV CVE'leri.
 - Offense'ler: `rule.groups:offense`
 - Proje kuralları: `rule.id:[119900 TO 119999]`
 
 ## Yol haritası
-Gürültü ayarı, CISA KEV ile CVE önceliklendirme, hazır paneller ve bildirimler, webshell komut tespiti, Windows/Sysmon.
+Bildirimler, webshell komut tespiti, Windows/Sysmon.
 
 ## Lisans
 GPL-2.0. `config/` [wazuh-docker](https://github.com/wazuh/wazuh-docker)'dan alınmıştır.

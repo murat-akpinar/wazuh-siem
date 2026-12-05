@@ -65,12 +65,16 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119932 | `hosts` file changed |
 | 119940 | Known malicious file hash (`lists/malware-hashes`) |
 | 119950 | base64 executed (obfuscated command) |
+| 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
+| 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 
 The block was chosen not to collide with community rulesets (SOCFortress etc.).
 
 ### Other
 - **Command monitoring:** `agent-setup/linux-audit.rules` logs every `execve` with auditd; rules like 119950 rely on it.
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
+- **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
+- **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
 - **Retention:** `scripts/ism.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
@@ -84,6 +88,7 @@ docker compose -f generate-indexer-certs.yml run --rm generator   # first run: c
 docker compose build      # includes offense self-test + rule syntax check
 docker compose up -d
 sh scripts/ism.sh              # once: 90-day retention policy
+curl -sk -u admin:SecretPassword -X POST "https://localhost/api/saved_objects/_import?overwrite=true" -H "osd-xsrf: true" --form file=@config/dashboards/soc.ndjson   # once: SOC dashboard
 sh scripts/test.sh             # rule regression test
 ```
 Dashboard: `https://<server>` · user `admin` · password `SecretPassword`.
@@ -134,11 +139,12 @@ sudo firewall-cmd --reload
 > Docker bypasses ufw for published ports (it writes its own iptables rules). To really restrict access, add rules to the `DOCKER-USER` chain or bind the port to a specific IP in `docker-compose.yml` (`"127.0.0.1:9200:9200"`).
 
 ## Dashboard filters
+`SOC Pano` dashboard (`config/dashboards/soc.ndjson`): live view (level ≥ 12 or offense), offenses, level distribution, top agents, project rules, KEV CVEs.
 - Offenses: `rule.groups:offense`
 - Project rules: `rule.id:[119900 TO 119999]`
 
 ## Roadmap
-Noise tuning, CVE prioritization with CISA KEV, ready-made dashboards and notifications, webshell command detection, Windows/Sysmon.
+Notifications, webshell command detection, Windows/Sysmon.
 
 ## License
 GPL-2.0. `config/` is taken from [wazuh-docker](https://github.com/wazuh/wazuh-docker).
