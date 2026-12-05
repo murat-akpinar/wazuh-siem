@@ -1,6 +1,20 @@
 <!-- Command execution rules. ID 119950-119969. 80792 = auditd "command" (audit-keys). -->
 <group name="local,audit,audit_command,">
 
+  <!-- Web server account ran a program: nginx/apache workers and php-fpm never exec in normal
+       operation, so this is a webshell or RCE (T1505.003). First child of 80792, so it wins
+       over 119950 and the noise rules. Matches the ENRICHED user name; a container whose web
+       user maps to another host UID (e.g. alpine nginx = 101) is not covered. -->
+  <rule id="119953" level="12">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2">UID="(www-data|nginx|apache|httpd|lighttpd)" GID=</regex>
+    <description>Web server user ran $(audit.exe): possible webshell / RCE</description>
+    <mitre>
+      <id>T1505.003</id>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
   <!-- base64 binary executed (indicator of an obfuscated payload) -->
   <rule id="119950" level="8">
     <if_sid>80792</if_sid>

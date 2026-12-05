@@ -67,6 +67,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119932 | `hosts` dosyası değişti |
 | 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
+| 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12) |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
 | 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
 | 119991 / 119992 | Container imajı (Trivy): kritik / yüksek CVE |

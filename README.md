@@ -67,6 +67,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119932 | `hosts` file changed |
 | 119940 | Known malicious file hash (`lists/malware-hashes`) |
 | 119950 | base64 executed (obfuscated command) |
+| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 | 119991 / 119992 | Container image (Trivy): critical / high CVE |
