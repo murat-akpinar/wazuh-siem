@@ -254,10 +254,10 @@ def build():
     h1 = table("hunt-ip-rules", "Hunt Source IPs by distinct rules (one IP, many behaviours)",
                ["data.srcip", "agent.name"], "data.srcip:*", sizes=[20, 5], metric=distinct)
     h2 = table("hunt-ip-groups", "Hunt Source IPs outside web (web attacker doing more?)",
-               ["data.srcip", "rule.groups", "rule.description"],
+               ["data.srcip", "rule.level", "rule.description"],
                "data.srcip:* and not rule.groups:web", sizes=[20, 5, 3])
     h3 = search("hunt-webshell", "Hunt Web server user commands (119953)", "rule.id:119953",
-                ["agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
+                ["rule.level", "agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
                  "data.audit.cwd"])
     dl = " or ".join(f"data.audit.exe:*/{x}" for x in
                      ("curl", "wget", "nc", "ncat", "socat", "base64", "python3", "perl", "scp"))
@@ -268,12 +268,12 @@ def build():
                ["data.audit.exe", "agent.name"], "data.audit.exe:*", ARCHIVES, sizes=[30, 3],
                order="asc")
     h6 = table("hunt-fim-who", "Hunt FIM: which process changed which file",
-               ["syscheck.audit.process.name", "syscheck.path", "agent.name"],
-               "syscheck.audit.process.name:*", sizes=[15, 10, 3])
+               ["rule.level", "syscheck.audit.process.name", "syscheck.path", "agent.name"],
+               "syscheck.audit.process.name:*", sizes=[5, 15, 10, 3])
     h7 = bars("hunt-logins", "Hunt Successful logins over time (by user: odd hours?)",
               "rule.groups:authentication_success", split="data.dstuser")
     h8 = search("hunt-persistence", "Hunt Project FIM / persistence rules (1199 3x)",
-                "rule.id:11993*", ["agent.name", "rule.id", "syscheck.path",
+                "rule.id:11993*", ["rule.level", "agent.name", "rule.id", "syscheck.path",
                                    "syscheck.audit.login_user.name", "syscheck.audit.process.name"])
     out["hunting"] = dashboard("hunt-overview", "Threat Hunting",
                                [[(h1, 24), (h2, 24)], [(h3, 48)], [(h4, 48)],

@@ -1,0 +1,3 @@
+{"rule.level": {"id": "color", "params": {"fieldType": "number", "colors": [
+  {"range": "12:16", "regex": "", "text": "#FFFFFF", "background": "#BD271E"},
+  {"range": "7:11", "regex": "", "text": "#000000", "background": "#F5A700"}]}}}

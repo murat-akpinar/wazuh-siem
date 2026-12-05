@@ -39,6 +39,20 @@ for f in config/dashboards/*.ndjson; do
 done
 rm -f "$tmp"
 
+# Field colors (rule.level 12+ red, 7-11 orange) on both patterns; only when the pattern has
+# no field formats yet, so formats set in the UI survive
+fmt=$(tr -d '\n' < config/dashboards/field-colors.json | sed 's/\\/\\\\/g; s/"/\\"/g')
+for p in wazuh-alerts-* wazuh-archives-*; do
+  case $(curl -sk -u "$A" "$D/api/saved_objects/index-pattern/$p") in
+    *fieldFormatMap*) echo "$p: field formats exist, skipped" ;;
+    *'"title"'*)
+      curl -sk -u "$A" -X PUT "$D/api/saved_objects/index-pattern/$p" -H "osd-xsrf: true" \
+        -H 'Content-Type: application/json' -d "{\"attributes\":{\"fieldFormatMap\":\"$fmt\"}}" >/dev/null
+      echo "$p: field colors set" ;;
+    *) echo "$p: index pattern not found, colors skipped" >&2 ;;
+  esac
+done
+
 # Anomaly detectors: create + start only when new; an existing name is left alone (it may
 # have been stopped or tuned on purpose in the UI)
 for f in config/anomaly/*.json; do
