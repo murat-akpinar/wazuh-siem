@@ -33,6 +33,10 @@
 
 - Move scripts to scripts/, untrack local-only files, translate comments to English, add ports section
 
+### 🧪 Testing
+
+- Web logs behind a load balancer (X-Forwarded-For first) decode the client as srcip
+
 ### ⚙️ Miscellaneous Tasks
 
 - Tmp/ repodan çıkarıldı
