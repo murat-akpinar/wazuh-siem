@@ -1,0 +1,153 @@
+#!/var/ossec/framework/python/bin/python3
+"""SIEM self-check (rules 119915-119917), hourly command wodle. Catches the silent failures
+that nothing else reports:
+- canary: the canary sent by the previous run must have reached wazuh-alerts-* (analysisd ->
+  alerts.json -> filebeat -> indexer). A new canary (119915, level 3) is sent every run.
+- offense_db: the offense engine's SQLite DB is readable and passes quick_check.
+- anomaly_pipeline: a detector reported grade > 0.7 in the last 24 h but no 119920/119921
+  alert exists (anomaly-check broken; happened 2026-12-05).
+- audit_silent: an agent still sends logs but no auditd event for 1 h, after sending them in
+  the last 24 h (auditd stopped/killed: T1562.012). Routed to that agent (119917).
+Any failed check -> 119916 (level 12). Stdlib only.
+
+Self-test: siem-health --selftest
+"""
+import base64
+import json
+import os
+import socket
+import sqlite3
+import ssl
+import sys
+import time
+import urllib.request
+import uuid
+
+SOCK = "/var/ossec/queue/sockets/queue"
+STATE = "/var/ossec/var/project/siem-health.json"
+OFFENSE_DB = "/var/ossec/var/project/offense.db"
+CANARY_MIN_AGE = 300   # seconds; a younger canary may still be in filebeat's queue
+
+
+def indexer(path, body):
+    url = os.environ["INDEXER_URL"].strip("\"'") + path
+    auth = base64.b64encode(
+        f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
+    ctx = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return json.load(r)
+
+
+def send(ev, agent=None):
+    if agent:
+        loc = f"[{agent['id']}] ({agent['name']}) any".replace("|", "||").replace(":", "|:")
+    else:
+        loc = "siem-health"
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(f"1:{loc}->siem-health:{json.dumps(ev)}".encode() if agent
+           else f"1:{loc}:{json.dumps(ev)}".encode())
+    s.close()
+
+
+def fail(check, detail, agent=None):
+    send({"siem_health": {"check": check, "detail": detail[:400]}}, agent)
+    print(f"siem-health: FAIL {check}: {detail}")
+
+
+def silent_agents(buckets):
+    """buckets: terms agg on agent.id with sub-aggs name/recent/audit_recent/audit_day.
+    An agent is silent when it is alive (any event in the last hour), sent auditd events in
+    the last 24 h, and none in the last hour."""
+    for b in buckets:
+        if b["recent"]["doc_count"] and b["audit_day"]["doc_count"] and not b["audit_recent"]["doc_count"]:
+            yield {"id": b["key"], "name": b["name"]["buckets"][0]["key"]}
+
+
+def check_canary(state, now):
+    if not state.get("token") or now - state.get("sent", now) < CANARY_MIN_AGE:
+        return
+    r = indexer("/wazuh-alerts-*/_search", {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"rule.id": "119915"}}, {"match_phrase": {"full_log": state["token"]}}]}}})
+    if not r["hits"]["total"]["value"]:
+        fail("canary", f"canary {state['token']} sent {int((now - state['sent']) / 60)} min ago "
+             "is not in wazuh-alerts-* (analysisd, filebeat or indexer broken)")
+
+
+def check_offense_db():
+    try:
+        db = sqlite3.connect(f"file:{OFFENSE_DB}?mode=ro", uri=True)
+        ok = db.execute("PRAGMA quick_check").fetchone()[0]
+        db.close()
+    except sqlite3.Error as e:
+        ok = str(e)
+    if ok != "ok":
+        fail("offense_db", f"{OFFENSE_DB}: {ok}")
+
+
+def check_anomaly():
+    win = {"range": {"execution_end_time": {"gte": "now-24h", "lte": "now-20m"}}}
+    r = indexer("/_plugins/_anomaly_detection/detectors/results/_search", {"size": 0, "query": {
+        "bool": {"filter": [win, {"range": {"anomaly_grade": {"gt": 0.7}}}]}}})
+    n = r["hits"]["total"]["value"]
+    if not n:
+        return
+    a = indexer("/wazuh-alerts-*/_search", {"size": 0, "query": {"bool": {"filter": [
+        {"terms": {"rule.id": ["119920", "119921"]}}, {"range": {"timestamp": {"gte": "now-24h"}}}]}}})
+    if not a["hits"]["total"]["value"]:
+        fail("anomaly_pipeline", f"{n} detector results with grade > 0.7 in 24 h, "
+             "0 alerts 119920/119921 (anomaly-check broken)")
+
+
+def check_audit():
+    q = lambda rng, audit: {"filter": {"bool": {"filter": [{"range": {"timestamp": {"gte": rng}}}]
+                                                + ([{"term": {"decoder.name": "auditd"}}] if audit else [])}}}
+    r = indexer("/wazuh-archives-*/_search", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
+        "aggs": {"a": {"terms": {"field": "agent.id", "size": 500}, "aggs": {
+            "name": {"terms": {"field": "agent.name", "size": 1}},
+            "recent": q("now-1h", False), "audit_recent": q("now-1h", True),
+            "audit_day": q("now-24h", True)}}}})
+    for ag in silent_agents(r["aggregations"]["a"]["buckets"]):
+        fail("audit_silent", f"{ag['name']}: no auditd events for 1 h but other logs still arrive "
+             "(auditd stopped or rules removed?)", ag)
+
+
+def main():
+    state = {}
+    if os.path.exists(STATE):
+        with open(STATE) as f:
+            state = json.load(f)
+    now = time.time()
+    checks = {"canary": lambda: check_canary(state, now), "offense_db": check_offense_db,
+              "anomaly_pipeline": check_anomaly, "audit_silent": check_audit}
+    for name, check in checks.items():
+        try:
+            check()
+        except Exception as e:  # one broken check (e.g. indexer down) must not hide the others
+            fail(name, f"check error: {e!r}")
+    token = uuid.uuid4().hex
+    send({"siem_health": {"canary": token}})
+    with open(STATE, "w") as f:
+        json.dump({"token": token, "sent": now}, f)
+    print("siem-health: done, canary", token)
+
+
+def selftest():
+    def b(aid, recent, ar, ad):
+        return {"key": aid, "name": {"buckets": [{"key": f"h{aid}"}]}, "recent": {"doc_count": recent},
+                "audit_recent": {"doc_count": ar}, "audit_day": {"doc_count": ad}}
+    got = list(silent_agents([
+        b("001", 50, 40, 900),   # healthy
+        b("002", 20, 0, 900),    # alive, audit stopped -> flagged
+        b("003", 0, 0, 900),     # whole agent down: 504 covers it, not us
+        b("000", 30, 0, 0),      # never had auditd (manager)
+    ]))
+    assert got == [{"id": "002", "name": "h002"}], got
+    print("siem-health selftest ok")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

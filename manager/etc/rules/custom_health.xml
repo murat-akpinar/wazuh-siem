@@ -1,0 +1,27 @@
+<!-- SIEM self-check (integrations/siem-health, hourly). ID 119915-119917. -->
+<group name="local,siem_health,">
+
+  <!-- Canary: proves the pipeline works; the next run looks for it in wazuh-alerts-* -->
+  <rule id="119915" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="siem_health.canary">\w</field>
+    <description>SIEM health canary $(siem_health.canary)</description>
+  </rule>
+
+  <rule id="119916" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="siem_health.check">\w</field>
+    <description>SIEM health check failed: $(siem_health.check): $(siem_health.detail)</description>
+  </rule>
+
+  <!-- Routed to the agent: auditd went quiet while the agent still reports (Impair Defenses) -->
+  <rule id="119917" level="12">
+    <if_sid>119916</if_sid>
+    <field name="siem_health.check">^audit_silent$</field>
+    <description>auditd silent on $(agent.name): $(siem_health.detail)</description>
+    <mitre>
+      <id>T1562.012</id>
+    </mitre>
+  </rule>
+
+</group>
