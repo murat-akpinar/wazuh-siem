@@ -1,5 +1,5 @@
 #!/var/ossec/framework/python/bin/python3
-"""SIEM self-check (rules 119915-119917), hourly command wodle. Catches the silent failures
+"""SIEM self-check (rules 119915-119917, 119964), hourly command wodle. Catches the silent failures
 that nothing else reports:
 - canary: the canary sent by the previous run must have reached wazuh-alerts-* (analysisd ->
   alerts.json -> filebeat -> indexer). A new canary (119915, level 3) is sent every run.
@@ -8,6 +8,8 @@ that nothing else reports:
   alert exists (anomaly-check broken; happened 2026-12-05).
 - audit_silent: an agent still sends logs but no auditd event for 1 h, after sending them in
   the last 24 h (auditd stopped/killed: T1562.012). Routed to that agent (119917).
+- agent_down: an agent sent events in the last 24 h but nothing for 1 h (agent stopped,
+  killed or cut off: its own stop command never reaches us). Routed to it (119964).
 Any failed check -> 119916 (level 12). Stdlib only.
 
 Self-test: siem-health --selftest
@@ -67,6 +69,14 @@ def silent_agents(buckets):
             yield {"id": b["key"], "name": b["name"]["buckets"][0]["key"]}
 
 
+def down_agents(buckets):
+    """An agent is down when it reported in the last 24 h but sent nothing in the last hour.
+    ponytail: a decommissioned agent alerts every hour for a day; remove it from the manager."""
+    for b in buckets:
+        if not b["recent"]["doc_count"] and b["key"] != "000":
+            yield {"id": b["key"], "name": b["name"]["buckets"][0]["key"]}
+
+
 def check_canary(state, now):
     if not state.get("token") or now - state.get("sent", now) < CANARY_MIN_AGE:
         return
@@ -110,9 +120,13 @@ def check_audit():
             "name": {"terms": {"field": "agent.name", "size": 1}},
             "recent": q("now-1h", False), "audit_recent": q("now-1h", True),
             "audit_day": q("now-24h", True)}}}})
-    for ag in silent_agents(r["aggregations"]["a"]["buckets"]):
+    buckets = r["aggregations"]["a"]["buckets"]
+    for ag in silent_agents(buckets):
         fail("audit_silent", f"{ag['name']}: no auditd events for 1 h but other logs still arrive "
              "(auditd stopped or rules removed?)", ag)
+    for ag in down_agents(buckets):
+        fail("agent_down", f"{ag['name']}: no events at all for 1 h after reporting in the last "
+             "24 h (agent stopped, killed or cut off?)", ag)
 
 
 def main():
@@ -142,10 +156,12 @@ def selftest():
     got = list(silent_agents([
         b("001", 50, 40, 900),   # healthy
         b("002", 20, 0, 900),    # alive, audit stopped -> flagged
-        b("003", 0, 0, 900),     # whole agent down: 504 covers it, not us
+        b("003", 0, 0, 900),     # whole agent down: agent_down, not audit_silent
         b("000", 30, 0, 0),      # never had auditd (manager)
     ]))
     assert got == [{"id": "002", "name": "h002"}], got
+    down = list(down_agents([b("001", 50, 40, 900), b("003", 0, 0, 900), b("000", 0, 0, 0)]))
+    assert down == [{"id": "003", "name": "h003"}], down
     print("siem-health selftest ok")
 
 

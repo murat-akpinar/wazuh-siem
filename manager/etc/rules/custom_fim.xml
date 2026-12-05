@@ -128,4 +128,17 @@
     <description>Ransomware decoy baseline (agent first saw the file)</description>
   </rule>
 
+  <!-- Ransomware output in any watched directory: a ransom note or a file with a known
+       ransomware extension added. .lock/.enc are left out (/etc/.pwd.lock, legit tools).
+       Mass encryption outside the watched dirs (/home data) is caught only by the decoys
+       (119939); a frequency rule on 550/554 would mostly fire on package upgrades. -->
+  <rule id="119944" level="13">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">(?i)(/(how_to_(decrypt|recover|restore)[^/]*|[^/]*(decrypt|restore|recover)_?(my_?)?(files|instructions|data)[^/]*|readme_(for_)?decrypt[^/]*|_readme_\.txt|[^/]*!!!+[^/]*)|\.(encrypted|crypted|crypt|cry|crypto|ransom|wncry|wnry|locky|cerber|akira|lockbit|royal|blackcat|basta|babyk|play|rhysida|8base))$</field>
+    <description>Ransomware output: $(file) written by $(process_name)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+  </rule>
+
 </group>

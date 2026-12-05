@@ -1,12 +1,14 @@
-<!-- Command execution rules. ID 119950-119969. 80792 = auditd "command" (audit-keys). -->
+<!-- auditd rules. ID 119950-119969. 80792 = auditd "command", 80784 = read watch (audit-keys). -->
 <group name="local,audit,audit_command,">
 
   <!-- Web server account ran a program: nginx/apache workers and php-fpm never exec in normal
        operation, so this is a webshell or RCE (T1505.003). First child of 80792, so it wins
        over 119950 and the noise rules. Matches the ENRICHED user name; a container whose web
-       user maps to another host UID (e.g. alpine nginx = 101) is not covered. -->
+       user maps to another host UID (e.g. alpine nginx = 101) is not covered.
+       92600/92601: the stock "python executed" rule (level 0, if_group audit) is tried before
+       80792 and swallows every python exec, so python children hang under it too. -->
   <rule id="119953" level="12">
-    <if_sid>80792</if_sid>
+    <if_sid>80792, 92600, 92601</if_sid>
     <regex type="pcre2">UID="(www-data|nginx|apache|httpd|lighttpd)" GID=</regex>
     <description>Web server user ran $(audit.exe): possible webshell / RCE</description>
     <mitre>
@@ -50,6 +52,18 @@
     </mitre>
   </rule>
 
+  <!-- Python reverse shell (python -c "import socket,pty..."): socket plus pty/dup2/subprocess
+       in one argument, plain or auditd hex. Under 92600 (stock python rule, see 119953). -->
+  <rule id="119963" level="12">
+    <if_sid>92600, 92601</if_sid>
+    <regex type="pcre2"> a\d+=(?:"(?=[^"]*socket)(?=[^"]*(pty|dup2|subprocess))|(?=[0-9A-F]*736F636B6574)(?=[0-9A-F]*(707479|64757032|73756270726F63657373)))</regex>
+    <description>Python reverse shell: $(audit.exe) with socket + pty/dup2/subprocess</description>
+    <mitre>
+      <id>T1059.006</id>
+      <id>T1095</id>
+    </mitre>
+  </rule>
+
   <!-- Container escape set-up: a container that can see the host (privileged, host PID
        namespace, host root or the docker socket mounted), or nsenter into PID 1's namespaces.
        The docker CLI is matched (compose/API calls are not exec'd with these args). -->
@@ -59,6 +73,22 @@
     <description>Container escape set-up: $(audit.exe) with host access ($(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3))</description>
     <mitre>
       <id>T1611</id>
+    </mitre>
+  </rule>
+
+  <!-- Defense evasion: logs or shell history wiped through a program (truncate/shred/rm/ln,
+       e.g. ln -sf /dev/null ~/.bash_history), or the security/log services stopped.
+       history -c and unset HISTFILE are shell builtins (no execve): not visible here.
+       ponytail: a wazuh-agent package upgrade stops the agent via systemctl too (one alert per
+       upgrade); exclude by parent if upgrades get noisy. -->
+  <rule id="119961" level="12">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/(systemctl|service)" .* a\d+="(stop|disable|mask|kill)" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
+    <description>Defense evasion: $(audit.exe) $(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3) (logs/history wiped or security service stopped)</description>
+    <mitre>
+      <id>T1070.002</id>
+      <id>T1070.003</id>
+      <id>T1562.001</id>
     </mitre>
   </rule>
 
@@ -82,12 +112,62 @@
     <description>Command run by the Wazuh agent (noise)</description>
   </rule>
 
+  <!-- Discovery burst: several different discovery tools by the same user within a minute
+       (manual recon, linpeas-style scripts). Below the noise rules, so the agent's own ps/id
+       never count. id/uname/env/find/cat/who are left out: Ubuntu's MOTD runs them at every
+       SSH login. Level 3 = same as the 80792 it replaces, no extra noise. -->
+  <rule id="119959" level="3">
+    <if_sid>80792</if_sid>
+    <field name="audit.exe" type="pcre2">/(whoami|hostname|hostnamectl|ifconfig|ip|ss|netstat|arp|route|lsmod|getent|getcap|crontab|lastlog|w|users|groups)$</field>
+    <description>Discovery command: $(audit.exe)</description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+  </rule>
+
+  <rule id="119960" level="10" frequency="4" timeframe="60">
+    <if_matched_sid>119959</if_matched_sid>
+    <same_location />
+    <same_field>audit.uid</same_field>
+    <different_field>audit.exe</different_field>
+    <description>Discovery burst: 4+ different recon commands in 60 s by uid $(audit.uid)</description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1033</id>
+      <id>T1016</id>
+      <id>T1049</id>
+    </mitre>
+  </rule>
+
   <!-- Docker puts every container's veth into promiscuous mode (bridge member): one 80710
        (level 10) per container start. Only veth*; promiscuous on a real NIC still alerts. -->
   <rule id="119954" level="0">
     <if_sid>80710</if_sid>
     <field name="audit.dev">^veth</field>
     <description>Container veth promiscuous mode (docker bridge, noise)</description>
+  </rule>
+
+</group>
+
+<!-- Credential access: /etc/shadow or gshadow read (read watch, agent-setup/linux-audit.rules).
+     The known readers (PAM/login stack, account tools, Wazuh's own syscheck/SCA) drop to
+     level 0 first; any other reader alerts (python reads arrive under 92600, see 119953). The two rules must not share the same first
+     <field>: with that, 4.14 left the alert rule out of 80784's children (seen in logtest). -->
+<group name="local,audit,audit_watch_read,">
+
+  <rule id="119962" level="0">
+    <if_sid>80784</if_sid>
+    <field name="audit.exe" type="pcre2">^(/usr/(s?bin|lib/openssh|libexec/openssh)/(sshd|sshd-session|sshd-auth|unix_chkpwd|sudo|su|login|cron|crond|atd|passwd|chage|chpasswd|chfn|chsh|newusers|useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|newgrp|sg|vipw|vigr|pwck|grpck|pwconv|grpconv|pwunconv|grpunconv|dpkg|rpm|systemd-sysusers)|/usr/lib/systemd/systemd(-executor)?|/usr/lib(exec)?/polkit(-1)?/polkit-agent-helper-1|/var/ossec/bin/wazuh-(syscheckd|modulesd|agentd))$</field>
+    <description>Password file read by the login/account stack (noise)</description>
+  </rule>
+
+  <rule id="119958" level="12">
+    <if_sid>80784, 92600, 92601</if_sid>
+    <field name="audit.file.name" type="pcre2">(^|/)g?shadow-?$</field>
+    <description>Password hashes read: $(audit.file.name) by $(audit.exe)</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
   </rule>
 
 </group>

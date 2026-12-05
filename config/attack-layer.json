@@ -8,6 +8,20 @@
  "description": "Techniques covered by the project's own rules; stock Wazuh rules not included",
  "techniques": [
   {
+   "techniqueID": "T1003.008",
+   "score": 1,
+   "comment": "119958",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1016",
+   "score": 1,
+   "comment": "119960",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
    "techniqueID": "T1021.004",
    "score": 2,
    "comment": "119918, 119919",
@@ -22,9 +36,23 @@
    "showSubtechniques": true
   },
   {
+   "techniqueID": "T1033",
+   "score": 1,
+   "comment": "119960",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
    "techniqueID": "T1036.005",
    "score": 1,
    "comment": "119933",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1049",
+   "score": 1,
+   "comment": "119960",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -43,9 +71,37 @@
    "showSubtechniques": true
   },
   {
+   "techniqueID": "T1059.006",
+   "score": 1,
+   "comment": "119963",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1070.002",
+   "score": 1,
+   "comment": "119961",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1070.003",
+   "score": 1,
+   "comment": "119961",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
    "techniqueID": "T1078",
    "score": 5,
    "comment": "119923, 119924, 119910, 119913, 119914",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1082",
+   "score": 2,
+   "comment": "119959, 119960",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -65,8 +121,8 @@
   },
   {
    "techniqueID": "T1095",
-   "score": 2,
-   "comment": "119955, 119956",
+   "score": 3,
+   "comment": "119955, 119956, 119963",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -135,8 +191,8 @@
   },
   {
    "techniqueID": "T1486",
-   "score": 1,
-   "comment": "119939",
+   "score": 2,
+   "comment": "119939, 119944",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -186,6 +242,13 @@
    "techniqueID": "T1556.003",
    "score": 1,
    "comment": "119938",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1562.001",
+   "score": 2,
+   "comment": "119961, 119964",
    "enabled": true,
    "showSubtechniques": true
   },

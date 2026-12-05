@@ -1,4 +1,4 @@
-<!-- SIEM self-check (integrations/siem-health, hourly). ID 119915-119917. -->
+<!-- SIEM self-check (integrations/siem-health, hourly). ID 119915-119917, 119964. -->
 <group name="local,siem_health,">
 
   <!-- Canary: proves the pipeline works; the next run looks for it in wazuh-alerts-* -->
@@ -21,6 +21,18 @@
     <description>auditd silent: $(siem_health.detail)</description>
     <mitre>
       <id>T1562.012</id>
+    </mitre>
+  </rule>
+
+  <!-- Routed to the agent: it went completely quiet (stopped/killed/cut off). Its own
+       "systemctl stop wazuh-agent" never arrives (the agent dies first, then reads from the
+       end of audit.log), and 506 "agent stopped" also comes from every normal restart. -->
+  <rule id="119964" level="12">
+    <if_sid>119916</if_sid>
+    <field name="siem_health.check">^agent_down$</field>
+    <description>Agent silent: $(siem_health.detail)</description>
+    <mitre>
+      <id>T1562.001</id>
     </mitre>
   </rule>
 

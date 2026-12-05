@@ -63,7 +63,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119912 | Web request from a blocklisted IP. `lists/blocklist-ip` is refreshed every 6 h by `integrations/blocklist-update` (blocklist.de attackers, Spamhaus DROP, abuse.ch Feodo C2; ~35k keys) with a ruleset reload, no restart. Add your own lines as `ip:any-note` (or `a.b.c.:note` for a /24); lines whose value starts with `feed:` are replaced on every run |
 | 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
 | 119914 | Successful login from an IP that attacked any server in the last 30 days (web attack, scan, failed logins); `integrations/slow-correlation`, hourly |
-| 119915 / 119916 / 119917 | SIEM self-check, `integrations/siem-health` hourly: canary (3) must reach `wazuh-alerts-*` by the next run; any failed check (12): canary missing, offense DB corrupt, anomaly results without 119920/119921 alerts; 119917 (12, routed to the agent): auditd silent for 1 h while the agent still sends other logs |
+| 119915 / 119916 / 119917 | SIEM self-check, `integrations/siem-health` hourly: canary (3) must reach `wazuh-alerts-*` by the next run; any failed check (12): canary missing, offense DB corrupt, anomaly results without 119920/119921 alerts; 119917 (12, routed to the agent): auditd silent for 1 h while the agent still sends other logs; 119964 (12, routed to the agent): agent sent nothing for 1 h after reporting in the last 24 h (stopped, killed or cut off; its own `systemctl stop` never arrives) |
 | 119918 / 119919 | Lateral movement (`integrations/ueba-check`): login whose source IP is another monitored server's own address (syscollector network inventory, container bridges ignored) (5); the source server raised an offense or a level ≥ 12 alert in the last 24 h (13, pivot from a compromised host) |
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119922 / 119923 / 119924 | Unusual remote login vs. the user's last 30 days (`integrations/ueba-check`): new host or hour (5) / new source IP (8, feeds offense) / new IP plus another deviation (10) |
@@ -77,12 +77,17 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119937 | Cron (`/etc/cron*`, `/var/spool/cron`) or systemd unit in `/etc/systemd/system` written, not by the package manager (10) |
 | 119938 | PAM (`/etc/pam.d`) or login shell config (`profile`, `profile.d`, `bashrc`, `environment`) changed (10) |
 | 119939 | Ransomware decoy (`agent-setup/decoy-files`, `/home`, `/srv`, `/root/.wazuh-decoy`) changed, deleted or added (13); 119943 (0) hides the agent's own first look at them |
+| 119944 | Ransomware output in a watched directory: ransom note (`HOW_TO_DECRYPT*`, `*restore_files*`, `_readme.txt`...) or known ransomware extension (`.locky`, `.lockbit`, `.encrypted`...) (13). Mass encryption of `/home` data is seen only through the decoys |
 | 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
 | 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
-| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
+| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Python execs too: stock 92600 (level 0) claims every python exec before 80792, so python rules hang under it as well |
 | 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
 | 119957 | Container escape set-up (12): `docker`/`podman`/`nerdctl` with `--privileged`, `--pid=host`, host root (`-v /:/...`) or the docker socket mounted; `nsenter -t 1` |
+| 119958 | `/etc/shadow` or `gshadow` read by anything but the login/account stack or Wazuh itself (12, T1003.008; read watch in `linux-audit.rules`); 119962 (0) = known readers (sshd, sudo, cron, systemd, unix_chkpwd, passwd tools, syscheck/SCA) |
+| 119959 / 119960 | Discovery burst: 4 different recon tools (`whoami`, `hostname`, `ip`, `ss`, `netstat`, `getent`, `getcap`, `crontab`...) by the same uid in 60 s (10). `id`/`uname`/`env`/`find` are not counted: Ubuntu's MOTD runs them at every SSH login |
+| 119961 | Defense evasion (12): shell history wiped through a program (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), current logs in `/var/log` truncated/shredded/removed, `systemctl`/`service` stop/disable/mask of `auditd`, `rsyslog`, `systemd-journald`. `history -c` / `unset HISTFILE` are shell builtins and invisible to auditd |
+| 119963 | Python reverse shell (12): one argument with `socket` and `pty`/`dup2`/`subprocess` (plain or auditd hex) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 | 119972 | Same, on an agent in the `internet-facing` group (level 14). Add servers reachable from the internet to it: `agent_groups -a -i <id> -g internet-facing` (next to their OS group) |

@@ -1,5 +1,9 @@
-## Wazuh command monitoring: logs every execve with the "audit-wazuh-c" key.
+## Wazuh command monitoring: logs every execve with the "audit-wazuh-c" key, and reads of the
+## password hash files with "audit-wazuh-r" (rule 119958).
 ## Install (on every Linux agent, as root):
 ##   sudo cp linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 -a exit,always -F arch=b64 -S execve -k audit-wazuh-c
 -a exit,always -F arch=b32 -S execve -k audit-wazuh-c
+## Password hash reads (rule 119958, T1003.008)
+-w /etc/shadow -p r -k audit-wazuh-r
+-w /etc/gshadow -p r -k audit-wazuh-r
