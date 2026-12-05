@@ -22,6 +22,16 @@ q=""; [ -n "$seq" ] && q="?if_seq_no=$(echo "$seq" | grep -o '_seq_no":[0-9]*' |
 curl -sk -u "$A" -X PUT "$U/_plugins/_ism/policies/wazuh-retention$q" -H 'Content-Type: application/json' -d @config/ism-retention.json; echo
 curl -sk -u "$A" -X POST "$U/_plugins/_ism/add/wazuh-alerts-*,wazuh-archives-*" -H 'Content-Type: application/json' -d '{"policy_id":"wazuh-retention"}'; echo
 
+# Dark mode as the default; only when unset, so turning it off in Advanced settings sticks
+case $(curl -sk -u "$A" "$D/api/opensearch-dashboards/settings") in
+  *'"theme:darkMode"'*) echo "dark mode: set in the UI, skipped" ;;
+  *'"settings"'*)
+    curl -sk -u "$A" -X POST "$D/api/opensearch-dashboards/settings" -H "osd-xsrf: true" \
+      -H 'Content-Type: application/json' -d '{"changes":{"theme:darkMode":true}}' >/dev/null
+    echo "dark mode: on" ;;
+  *) echo "dark mode: settings API not reachable, skipped" >&2 ;;
+esac
+
 # One object per import: a single conflict makes OSD reject the whole file, so importing the
 # file at once would skip everything as soon as one object exists. Order in the file matters
 # (index pattern, searches/visualizations, then the dashboard that references them).

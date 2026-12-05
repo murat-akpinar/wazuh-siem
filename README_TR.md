@@ -152,7 +152,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları, trivy-scan, quarantine)
-scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır), backup.sh
+scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar + varsayılan dark mode, wazuh.setup çalıştırır), backup.sh
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
 

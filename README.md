@@ -172,7 +172,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → files to install on agents (auditd rules, trivy-scan, quarantine, decoy-files)
-scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup), backup.sh, backup-pull.sh (off-host copy), attack-layer.py (ATT&CK Navigator layer of our rules → config/attack-layer.json)
+scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards + dark mode default, run by wazuh.setup), backup.sh, backup-pull.sh (off-host copy), attack-layer.py (ATT&CK Navigator layer of our rules → config/attack-layer.json)
 tests/            → sample logs + expected rule IDs
 ```
 
