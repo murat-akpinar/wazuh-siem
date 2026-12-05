@@ -1,0 +1,74 @@
+{
+ "name": "wazuh-kev",
+ "type": "monitor",
+ "monitor_type": "query_level_monitor",
+ "enabled": true,
+ "schedule": {
+  "period": {
+   "interval": 60,
+   "unit": "MINUTES"
+  }
+ },
+ "inputs": [
+  {
+   "search": {
+    "indices": [
+     "wazuh-alerts-*"
+    ],
+    "query": {
+     "size": 0,
+     "query": {
+      "bool": {
+       "filter": [
+        {
+         "range": {
+          "timestamp": {
+           "gte": "{{period_end}}||-1d",
+           "lte": "{{period_end}}",
+           "format": "epoch_millis"
+          }
+         }
+        },
+        {
+         "term": {
+          "rule.groups": "kev"
+         }
+        }
+       ],
+       "must_not": []
+      }
+     },
+     "aggs": {
+      "by_agent": {
+       "terms": {
+        "field": "agent.name",
+        "size": 20
+       },
+       "aggs": {
+        "cves": {
+         "terms": {
+          "field": "data.kev.cve",
+          "size": 20
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "name": "KEV CVE on an agent",
+   "severity": "2",
+   "condition": {
+    "script": {
+     "source": "ctx.results[0].hits.total.value > 0",
+     "lang": "painless"
+    }
+   },
+   "actions": []
+  }
+ ]
+}

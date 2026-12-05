@@ -100,7 +100,7 @@ services:
       - wazuh.indexer:wazuh.indexer
       - wazuh.manager:wazuh.manager
 
-  # One-shot: retention policy + dashboards + anomaly detectors (scripts/setup.sh). Re-runs on every `up`, idempotent.
+  # One-shot: retention policy + dashboards + anomaly detectors + alerting monitors (scripts/setup.sh). Re-runs on every `up`, idempotent.
   wazuh.setup:
     image: wazuh-manager-custom:${WAZUH_VERSION}
     entrypoint: ["sh", "/setup/scripts/setup.sh"]
@@ -113,6 +113,7 @@ services:
       - ./config/ism-retention.json:/setup/config/ism-retention.json:ro
       - ./config/dashboards:/setup/config/dashboards:ro
       - ./config/anomaly:/setup/config/anomaly:ro
+      - ./config/alerting:/setup/config/alerting:ro
     depends_on:
       - wazuh.dashboard
 

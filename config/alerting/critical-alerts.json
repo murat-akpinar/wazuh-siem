@@ -1,0 +1,85 @@
+{
+ "name": "wazuh-critical-alerts",
+ "type": "monitor",
+ "monitor_type": "query_level_monitor",
+ "enabled": true,
+ "schedule": {
+  "period": {
+   "interval": 1,
+   "unit": "MINUTES"
+  }
+ },
+ "inputs": [
+  {
+   "search": {
+    "indices": [
+     "wazuh-alerts-*"
+    ],
+    "query": {
+     "size": 0,
+     "query": {
+      "bool": {
+       "filter": [
+        {
+         "range": {
+          "timestamp": {
+           "gte": "{{period_end}}||-2m",
+           "lte": "{{period_end}}",
+           "format": "epoch_millis"
+          }
+         }
+        },
+        {
+         "range": {
+          "rule.level": {
+           "gte": 12
+          }
+         }
+        }
+       ],
+       "must_not": [
+        {
+         "terms": {
+          "rule.groups": [
+           "kev",
+           "offense"
+          ]
+         }
+        }
+       ]
+      }
+     },
+     "aggs": {
+      "by_agent": {
+       "terms": {
+        "field": "agent.name",
+        "size": 10
+       },
+       "aggs": {
+        "rules": {
+         "terms": {
+          "field": "rule.description",
+          "size": 5
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "name": "level >= 12",
+   "severity": "1",
+   "condition": {
+    "script": {
+     "source": "ctx.results[0].hits.total.value > 0",
+     "lang": "painless"
+    }
+   },
+   "actions": []
+  }
+ ]
+}

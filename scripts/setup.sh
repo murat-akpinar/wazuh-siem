@@ -1,5 +1,6 @@
 #!/bin/sh
-# One-shot setup: 90-day ISM retention policy, SOC dashboard objects, anomaly detectors. Runs automatically as
+# One-shot setup: 90-day ISM retention policy, SOC dashboard objects, anomaly detectors,
+# alerting monitors. Runs automatically as
 # the wazuh.setup compose service on every `up`; idempotent. Existing dashboard objects are
 # not overwritten, so edits made in the UI survive. Manual run from the repo root:
 #   sh scripts/setup.sh
@@ -49,4 +50,19 @@ for f in config/anomaly/*.json; do
   else
     echo "$f: exists, skipped"
   fi
+done
+
+# Alerting monitors (no notification channel yet: alerts show under Alerting → Alerts).
+# Created only when the name is new; edits made in the UI are left alone.
+for f in config/alerting/*.json; do
+  name=$(grep -o '"name": *"[^"]*"' "$f" | head -1 | cut -d'"' -f4)
+  r=$(curl -sk -u "$A" -X POST "$U/_plugins/_alerting/monitors/_search" -H 'Content-Type: application/json' \
+      -d "{\"query\":{\"match_phrase\":{\"monitor.name\":\"$name\"}}}")
+  case $r in
+    *'"total":{"value":0'* | *'no such index [.opendistro-alerting-config]'*)  # none yet (fresh install)
+      curl -sk -u "$A" -X POST "$U/_plugins/_alerting/monitors" -H 'Content-Type: application/json' -d @"$f" >/dev/null
+      echo "$f: $name created" ;;
+    *'"hits":{"total"'*) echo "$f: $name exists, skipped" ;;
+    *) echo "$f: monitor search failed: $r" >&2 ;;
+  esac
 done

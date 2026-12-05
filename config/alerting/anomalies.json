@@ -1,0 +1,68 @@
+{
+ "name": "wazuh-anomalies",
+ "type": "monitor",
+ "monitor_type": "query_level_monitor",
+ "enabled": true,
+ "schedule": {
+  "period": {
+   "interval": 10,
+   "unit": "MINUTES"
+  }
+ },
+ "inputs": [
+  {
+   "search": {
+    "indices": [
+     ".opendistro-anomaly-results*"
+    ],
+    "query": {
+     "size": 0,
+     "query": {
+      "bool": {
+       "filter": [
+        {
+         "range": {
+          "execution_end_time": {
+           "gte": "{{period_end}}||-20m",
+           "lte": "{{period_end}}",
+           "format": "epoch_millis"
+          }
+         }
+        },
+        {
+         "range": {
+          "anomaly_grade": {
+           "gt": 0.7
+          }
+         }
+        }
+       ],
+       "must_not": []
+      }
+     },
+     "aggs": {
+      "by_detector": {
+       "terms": {
+        "field": "detector_id",
+        "size": 10
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "name": "anomaly grade > 0.7",
+   "severity": "2",
+   "condition": {
+    "script": {
+     "source": "ctx.results[0].hits.total.value > 0",
+     "lang": "painless"
+    }
+   },
+   "actions": []
+  }
+ ]
+}

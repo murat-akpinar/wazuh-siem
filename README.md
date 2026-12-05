@@ -75,7 +75,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
-- **Anomaly detection:** three OpenSearch detectors in `config/anomaly/`, see [Dashboards and anomaly detectors](#dashboards-and-anomaly-detectors).
+- **Anomaly detection:** three OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
@@ -137,7 +137,7 @@ sudo firewall-cmd --reload
 ```
 > Docker bypasses ufw for published ports (it writes its own iptables rules). To really restrict access, add rules to the `DOCKER-USER` chain or bind the port to a specific IP in `docker-compose.yml` (`"127.0.0.1:9200:9200"`).
 
-## Dashboards and anomaly detectors
+## Dashboards, anomaly detectors and alerting
 Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scripts/setup.sh`). Existing objects are never overwritten, so changes made in the UI survive; to reload one, delete it in the UI and run `docker compose up -d` again.
 
 **Dashboard `SOC Overview`** (`config/dashboards/soc.ndjson`, last 24 h, refreshes every 30 s):
@@ -162,10 +162,19 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 
 Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
 
+**Alerting monitors** (`config/alerting/`, Dashboard → OpenSearch Plugins → Alerting). No notification channel is configured yet: a firing monitor shows as an *Active* alert in the Alerting page and completes when its condition clears. To get notified, add a channel (Notifications) and an action with throttling to the trigger.
+
+| Monitor | Runs every | Fires when |
+|---|---|---|
+| `wazuh-critical-alerts` | 1 min | Any alert with level ≥ 12 in the last 2 min (KEV and offense excluded, they have their own monitors); result grouped by agent and rule |
+| `wazuh-offenses` | 1 min | An offense was opened in the last 2 min; grouped by entity and severity |
+| `wazuh-kev` | 60 min | An agent has an actively exploited CVE (KEV alert in the last day) |
+| `wazuh-anomalies` | 10 min | An anomaly detector reported anomaly grade > 0.7 in the last 20 min |
+
 Useful filters: offenses `rule.groups:offense` · project rules `rule.id:[119900 TO 119999]`.
 
 ## Roadmap
-Notifications, webshell command detection, Windows/Sysmon.
+Notification channel, webshell command detection, Windows/Sysmon.
 
 ## License
 GPL-2.0. `config/` is taken from [wazuh-docker](https://github.com/wazuh/wazuh-docker).

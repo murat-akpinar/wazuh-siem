@@ -75,7 +75,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
-- **Anomali tespiti:** `config/anomaly/` altında üç OpenSearch detektörü, bkz. [Panolar ve anomali detektörleri](#panolar-ve-anomali-detektörleri).
+- **Anomali tespiti:** `config/anomaly/` altında üç OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
@@ -137,7 +137,7 @@ sudo firewall-cmd --reload
 ```
 > Docker yayınlanan portlarda ufw'yi atlar (iptables'a kendi kuralını yazar). Erişimi gerçekten kısıtlamak için ya `DOCKER-USER` zincirine kural yaz ya da `docker-compose.yml`'de portu belirli IP'ye bağla (`"127.0.0.1:9200:9200"`).
 
-## Panolar ve anomali detektörleri
+## Panolar, anomali detektörleri ve alerting
 Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/setup.sh`). Var olan nesnelerin üzerine yazılmaz, UI'da yapılan değişiklikler korunur. Birini yeniden yüklemek için UI'dan silip `docker compose up -d` çalıştırın.
 
 **Pano `SOC Overview`** (`config/dashboards/soc.ndjson`, son 24 saat, 30 sn'de bir yenilenir):
@@ -162,10 +162,19 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 
 Sonuçlar: Dashboard → OpenSearch Plugins → Anomaly Detection.
 
+**Alerting monitörleri** (`config/alerting/`, Dashboard → OpenSearch Plugins → Alerting). Henüz bildirim kanalı yok: tetiklenen monitör Alerting sayfasında *Active* alarm olarak görünür, koşul ortadan kalkınca kapanır. Bildirim almak için bir kanal (Notifications) ve tetikleyiciye throttle'lı bir action eklenir.
+
+| Monitör | Sıklık | Ne zaman tetiklenir |
+|---|---|---|
+| `wazuh-critical-alerts` | 1 dk | Son 2 dakikada seviye ≥ 12 alarm (KEV ve offense hariç, onların kendi monitörü var); sonuç ajan ve kurala göre gruplu |
+| `wazuh-offenses` | 1 dk | Son 2 dakikada offense açıldı; varlık ve önem derecesine göre gruplu |
+| `wazuh-kev` | 60 dk | Bir ajanda aktif istismar edilen CVE var (son 1 günde KEV alarmı) |
+| `wazuh-anomalies` | 10 dk | Bir anomali detektörü son 20 dakikada anomaly grade > 0.7 bildirdi |
+
 Faydalı filtreler: offense'ler `rule.groups:offense` · proje kuralları `rule.id:[119900 TO 119999]`.
 
 ## Yol haritası
-Bildirimler, webshell komut tespiti, Windows/Sysmon.
+Bildirim kanalı, webshell komut tespiti, Windows/Sysmon.
 
 ## Lisans
 GPL-2.0. `config/` [wazuh-docker](https://github.com/wazuh/wazuh-docker)'dan alınmıştır.
