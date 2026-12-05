@@ -220,7 +220,7 @@ Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
 | `wazuh-critical-alerts` | 1 min | Any alert with level ≥ 12 in the last 2 min (KEV and offense excluded, they have their own monitors); result grouped by agent and rule |
 | `wazuh-offenses` | 1 min | An offense was opened in the last 2 min; grouped by entity and severity |
 | `wazuh-kev` | 60 min | An agent or one of its container images has an actively exploited CVE (KEV alert in the last day) |
-| `wazuh-anomalies` | 10 min | An anomaly detector reported anomaly grade > 0.7 in the last 20 min |
+| `wazuh-anomalies` | 10 min | An anomaly alert (119920/119921, grade > 0.7) in the last 20 min |
 
 Useful filters: offenses `rule.groups:offense` · project rules `rule.id:[119900 TO 119999]`.
 

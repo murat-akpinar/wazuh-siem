@@ -13,7 +13,7 @@
   {
    "search": {
     "indices": [
-     ".opendistro-anomaly-results*"
+     "wazuh-alerts-*"
     ],
     "query": {
      "size": 0,
@@ -22,7 +22,7 @@
        "filter": [
         {
          "range": {
-          "execution_end_time": {
+          "timestamp": {
            "gte": "{{period_end}}||-20m",
            "lte": "{{period_end}}",
            "format": "epoch_millis"
@@ -30,10 +30,11 @@
          }
         },
         {
-         "range": {
-          "anomaly_grade": {
-           "gt": 0.7
-          }
+         "terms": {
+          "rule.id": [
+           "119920",
+           "119921"
+          ]
          }
         }
        ],
@@ -41,10 +42,10 @@
       }
      },
      "aggs": {
-      "by_detector": {
+      "by_agent": {
        "terms": {
-        "field": "detector_id",
-        "size": 10
+        "field": "agent.name",
+        "size": 20
        }
       }
      }
@@ -54,7 +55,7 @@
  ],
  "triggers": [
   {
-   "name": "anomaly grade > 0.7",
+   "name": "anomaly alert (119920/119921)",
    "severity": "2",
    "condition": {
     "script": {
