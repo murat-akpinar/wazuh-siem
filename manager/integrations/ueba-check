@@ -90,7 +90,9 @@ def send(ev):
 
 
 def server_ips(hits):
-    """ip -> (agent id, agent name) for every monitored server's own addresses."""
+    """ip -> {(agent id, agent name)} of every monitored server claiming that address. A set:
+    the inventory is agent-reported, so a compromised agent claiming another server's IP must
+    not overwrite or hide the real owner."""
     ips = {}
     for h in hits:
         src = h["_source"]
@@ -98,19 +100,20 @@ def server_ips(hits):
         if (not ip or ip.startswith(("127.", "fe80:", "::1"))
                 or src.get("interface", {}).get("name", "").startswith(BRIDGE_IF)):
             continue
-        ips[ip] = (src["agent"]["id"], src["agent"]["name"])
+        ips.setdefault(ip, set()).add((src["agent"]["id"], src["agent"]["name"]))
     return ips
 
 
 def lateral(new, ips, hot):
     """Event when login `new` comes from another monitored server; hot = {agent name: why}."""
     user, aid, agent, ip, _ = new
-    src = ips.get(ip)
-    if not src or src[0] == aid:
+    names = sorted(n for a, n in ips.get(ip, ()) if a != aid)   # the target's own claim never hides others
+    if not names:
         return None
     return {"_agent": {"id": aid, "name": agent}, "srcip": ip, "lateral": {
-        "user": user, "agent": agent, "source_agent": src[1],
-        "pivot": "yes" if src[1] in hot else "no", "source_alerts": hot.get(src[1], "")[:300]}}
+        "user": user, "agent": agent, "source_agent": ", ".join(names),
+        "pivot": "yes" if any(n in hot for n in names) else "no",
+        "source_alerts": "; ".join(hot[n] for n in names if n in hot)[:300]}}
 
 
 def hot_agents(names):
@@ -146,7 +149,13 @@ def selftest():
            for a, n, i, ip in [("001", "web01", "ens33", "10.0.0.5"), ("001", "web01", "docker0", "172.17.0.1"),
                                ("002", "db01", "eth0", "10.0.0.6"), ("002", "db01", "eth0", "fe80::1")]]
     ips = server_ips(inv)
-    assert ips == {"10.0.0.5": ("001", "web01"), "10.0.0.6": ("002", "db01")}, ips
+    assert ips == {"10.0.0.5": {("001", "web01")}, "10.0.0.6": {("002", "db01")}}, ips
+    # compromised db01 also claims web01's address: web01 must still be the source, db01's
+    # claim must not suppress the event, and a hot web01 still makes it a pivot
+    spoof = server_ips(inv + [{"_source": {"agent": {"id": "002", "name": "db01"},
+                                           "interface": {"name": "eth0"}, "network": {"ip": "10.0.0.5"}}}])
+    ev = lateral(("murat", "002", "db01", "10.0.0.5", t), spoof, {"web01": "x"})
+    assert ev and ev["lateral"]["source_agent"] == "web01" and ev["lateral"]["pivot"] == "yes", ev
     ev = lateral(("murat", "002", "db01", "10.0.0.5", t), ips, {"web01": "Web server user ran /bin/sh"})
     assert ev["_agent"]["id"] == "002" and ev["lateral"]["source_agent"] == "web01", ev
     assert ev["lateral"]["pivot"] == "yes", ev
@@ -194,10 +203,11 @@ def main():
             lat.setdefault((e["srcip"], e["_agent"]["id"], e["lateral"]["user"]), e)
     lat = list(lat.values())
     if lat:
-        hot = hot_agents(sorted({e["lateral"]["source_agent"] for e in lat}))
+        hot = hot_agents(sorted({n for e in lat for n in e["lateral"]["source_agent"].split(", ")}))
         for e in lat:
-            src = e["lateral"]["source_agent"]
-            e["lateral"].update(pivot="yes" if src in hot else "no", source_alerts=hot.get(src, "")[:300])
+            names = e["lateral"]["source_agent"].split(", ")
+            e["lateral"].update(pivot="yes" if any(n in hot for n in names) else "no",
+                                source_alerts="; ".join(hot[n] for n in names if n in hot)[:300])
             send(e)
     n = 0
     for rec in logins:
