@@ -16,7 +16,7 @@ import urllib.request
 
 SOCK = "/var/ossec/queue/sockets/queue"
 KEYS = "/var/ossec/etc/client.keys"
-STATE = "/var/ossec/var/anomaly-check.last"   # execution_end_time (ms) of the last result sent
+STATE = "/var/ossec/var/project/anomaly-check.last"   # execution_end_time (ms) of the last result sent
 MIN_GRADE = 0.7
 LOOKBACK_MS = 30 * 60 * 1000                  # first run / lost state
 
@@ -92,7 +92,7 @@ def main():
         with open(STATE) as f:
             last = int(f.read().strip() or 0)
     since = {"gt": last} if last else {"gte": f"now-{LOOKBACK_MS // 60000}m"}
-    res = indexer("/.opendistro-anomaly-results*/_search", {
+    res = indexer("/_plugins/_anomaly_detection/detectors/results/_search", {
         "size": 500, "sort": [{"execution_end_time": "asc"}],
         "query": {"bool": {"filter": [{"range": {"anomaly_grade": {"gt": MIN_GRADE}}},
                                       {"range": {"execution_end_time": since}}]}}})

@@ -15,7 +15,7 @@ import sys
 import urllib.request
 
 SOCK = "/var/ossec/queue/sockets/queue"
-STATE = "/var/ossec/var/slow-correlation.last"   # timestamp of the last login checked
+STATE = "/var/ossec/var/project/slow-correlation.last"   # timestamp of the last login checked
 DAYS = 30
 LOOKBACK_MIN = 70   # first run / lost state (hourly wodle + margin)
 ATTACK_GROUPS = ["attack", "web_scan", "recon", "authentication_failed", "authentication_failures"]

@@ -17,7 +17,7 @@ img=$(docker inspect -f '{{.Config.Image}}' "$mgr")
 # recreate, not `start`: a stop during startup leaves var/start-script-lock in the container layer
 # and the next start fails with "Another instance is locking this process" (happened)
 up="docker compose up -d --force-recreate wazuh.manager"
-P="var/ossec/etc var/ossec/queue var/ossec/api/configuration var/ossec/var/multigroups"
+P="var/ossec/etc var/ossec/queue var/ossec/api/configuration var/ossec/var/multigroups var/ossec/var/project"
 
 if [ "${1:-}" = restore ]; then
   f="$B/manager-${2:?usage: backup.sh restore <stamp>}.tgz"; [ -f "$f" ] || { echo "no $f" >&2; exit 1; }

@@ -37,6 +37,7 @@ services:
       - wazuh_logs:/var/ossec/logs
       - wazuh_queue:/var/ossec/queue
       - wazuh_var_multigroups:/var/ossec/var/multigroups
+      - wazuh_var_project:/var/ossec/var/project
       - wazuh_integrations:/var/ossec/integrations
       - wazuh_active_response:/var/ossec/active-response/bin
       - wazuh_agentless:/var/ossec/agentless
@@ -124,6 +125,7 @@ volumes:
   wazuh_logs:
   wazuh_queue:
   wazuh_var_multigroups:
+  wazuh_var_project:
   wazuh_integrations:
   wazuh_active_response:
   wazuh_agentless:

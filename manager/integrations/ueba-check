@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 SOCK = "/var/ossec/queue/sockets/queue"
 KEYS = "/var/ossec/etc/client.keys"
-STATE = "/var/ossec/var/ueba-check.last"   # timestamp of the last login checked
+STATE = "/var/ossec/var/project/ueba-check.last"   # timestamp of the last login checked
 HISTORY_DAYS = 30
 MIN_LOGINS = 5      # history needed before IP/host deviations count
 MIN_LOGINS_HOUR = 20  # hours are sparse; need more history before judging them
