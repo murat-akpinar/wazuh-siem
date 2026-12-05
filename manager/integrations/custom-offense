@@ -1,0 +1,219 @@
+#!/var/ossec/framework/python/bin/python3
+"""Wazuh offense engine: groups alerts per entity (srcip / user / agent) in a
+sliding window and emits an "offense" event back into analysisd when the
+entity's score crosses a threshold. Stdlib only.
+
+Called by integratord: custom-offense <alert_file> <api_key> <hook_url> ...
+Self-test:            custom-offense --selftest
+"""
+import json
+import os
+import socket
+import sqlite3
+import sys
+import time
+
+# --- knobs -----------------------------------------------------------------
+WINDOW = 3600          # seconds an alert counts toward an entity's score
+THRESHOLD = 40         # score that opens an offense
+MIN_RULES = 2          # distinct rules needed; one multi-tactic alert alone never opens an offense
+ESCALATE = 2.0         # re-fire inside the window when score >= last_fired * ESCALATE
+TACTIC_BONUS = 10      # per distinct MITRE tactic beyond the first
+SEVERITY = [(100, "critical"), (70, "high"), (0, "medium")]
+MAX_IDS = 20           # contributing alert ids kept in the offense event
+# ---------------------------------------------------------------------------
+
+WAZUH = "/var/ossec"
+DB = os.environ.get("OFFENSE_DB", f"{WAZUH}/var/offense/offense.db")
+SOCK = f"{WAZUH}/queue/sockets/queue"
+OWN_GROUP = "offense"
+JUNK = {"", "-", "127.0.0.1", "::1", "system", "anonymous logon", "local service",
+        "network service", "n/a", "null", "unknown"}
+
+
+def g(d, path):
+    for k in path.split("."):
+        if not isinstance(d, dict):
+            return None
+        d = d.get(k)
+    return d
+
+
+def norm_user(u):
+    u = str(u).strip().lower()
+    if "\\" in u:
+        u = u.split("\\", 1)[1]
+    if "@" in u:
+        u = u.split("@", 1)[0]
+    return None if u in JUNK or u.endswith("$") else u
+
+
+def norm_ip(ip):
+    ip = str(ip).strip().lower()
+    if ip.startswith("::ffff:"):
+        ip = ip[7:]
+    return None if ip in JUNK else ip
+
+
+def entities(alert):
+    out = set()
+    for p in ("data.srcip", "data.win.eventdata.ipAddress"):
+        v = g(alert, p)
+        if v and (v := norm_ip(v)):
+            out.add(("srcip", v))
+    for p in ("data.dstuser", "data.srcuser", "data.win.eventdata.targetUserName",
+              "syscheck.audit.login_user.name"):
+        v = g(alert, p)
+        if v and (v := norm_user(v)):
+            out.add(("user", v))
+    agent = alert.get("agent") or {}
+    if agent.get("id") and agent["id"] != "000":
+        out.add(("agent", agent.get("name") or agent["id"]))
+    return out
+
+
+def db_open(path):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    db = sqlite3.connect(path, timeout=10)
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS ev(etype, entity, ts, rule_id, level, descr, tactics, alert_id, agent);
+      CREATE INDEX IF NOT EXISTS ev_e ON ev(etype, entity, ts);
+      CREATE TABLE IF NOT EXISTS fired(etype, entity, ts, score, PRIMARY KEY(etype, entity));
+    """)
+    return db
+
+
+def process(alert, db, now):
+    """Record the alert; return a list of offense events to emit."""
+    rule = alert.get("rule") or {}
+    if OWN_GROUP in (rule.get("groups") or []):
+        return []  # loop guard: never score our own offenses
+    tactics = ",".join((rule.get("mitre") or {}).get("tactic") or [])
+    agent = (alert.get("agent") or {}).get("name", "")
+    out = []
+    db.execute("DELETE FROM ev WHERE ts < ?", (now - WINDOW,))
+    for etype, entity in sorted(entities(alert)):
+        db.execute("INSERT INTO ev VALUES (?,?,?,?,?,?,?,?,?)",
+                   (etype, entity, now, rule.get("id"), int(rule.get("level", 0)),
+                    rule.get("description", ""), tactics, alert.get("id"), agent))
+        rows = db.execute("SELECT rule_id, level, descr, tactics, alert_id, agent, ts FROM ev "
+                          "WHERE etype=? AND entity=? ORDER BY ts", (etype, entity)).fetchall()
+        # score = distinct rules (max level each) + bonus per extra tactic,
+        # so one noisy rule repeating does not open an offense by itself
+        rules = {}
+        for r in rows:
+            rules[r[0]] = max(rules.get(r[0], (0, ""))[0], r[1]), r[2]
+        tac = sorted({t for r in rows for t in r[3].split(",") if t})
+        score = sum(lv for lv, _ in rules.values()) + TACTIC_BONUS * max(len(tac) - 1, 0)
+        if score < THRESHOLD or len(rules) < MIN_RULES:
+            continue
+        last = db.execute("SELECT ts, score FROM fired WHERE etype=? AND entity=?",
+                          (etype, entity)).fetchone()
+        if last and now - last[0] < WINDOW and score < last[1] * ESCALATE:
+            continue
+        db.execute("INSERT OR REPLACE INTO fired VALUES (?,?,?,?)", (etype, entity, now, score))
+        sev = next(name for lim, name in SEVERITY if score >= lim)
+        top = sorted(rules.items(), key=lambda kv: -kv[1][0])[:5]
+        agents = sorted({r[5] for r in rows if r[5]})
+        out.append({"integration": "offense", "offense": {
+            "entity_type": etype, "entity": entity, "score": score, "severity": sev,
+            "alert_count": len(rows), "rule_count": len(rules), "tactics": tac,
+            "agents": agents, "top_rules": [f"{rid}: {d}" for rid, (_, d) in top],
+            "alert_ids": [r[4] for r in rows if r[4]][-MAX_IDS:],
+            "first_seen": int(rows[0][6]), "last_seen": int(now),
+            "summary": f"{etype} {entity}: {len(rows)} alarm, {len(rules)} kural, "
+                       f"{len(tac)} taktik ({', '.join(tac) or '-'}), skor {score}",
+        }, "_agent": alert.get("agent") if len(agents) == 1 else None})
+    db.commit()
+    if len(out) > 1:  # one alert pushed several entities over: report a single offense
+        # ponytail: merges per alert only; entities crossing on different alerts stay separate
+        prio = {"srcip": 0, "user": 1, "agent": 2}
+        out.sort(key=lambda e: (-e["offense"]["score"], prio[e["offense"]["entity_type"]]))
+        rel = [f'{e["offense"]["entity_type"]} {e["offense"]["entity"]}' for e in out[1:]]
+        out[0]["offense"]["related_entities"] = rel
+        out[0]["offense"]["summary"] += f" | ilişkili: {', '.join(rel)}"
+        out = out[:1]
+    return out
+
+
+def send(event):
+    agent = event.pop("_agent", None)
+    if not agent or agent.get("id") == "000":
+        msg = f"1:offense:{json.dumps(event)}"
+    else:  # route to the agent so the offense shows on its page (same as virustotal.py)
+        loc = f"[{agent['id']}] ({agent['name']}) {agent.get('ip', 'any')}"
+        loc = loc.replace("|", "||").replace(":", "|:")
+        msg = f"1:{loc}->offense:{json.dumps(event)}"
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(msg.encode())
+    s.close()
+
+
+def main(argv):
+    with open(argv[1]) as f:
+        alert = json.load(f)
+    db = db_open(DB)
+    # ponytail: integratord spawns one process per alert; on very noisy setups
+    # replace with a long-running tailer of /var/ossec/logs/alerts/alerts.json
+    for ev in process(alert, db, time.time()):
+        send(ev)
+
+
+def selftest():
+    import tempfile
+    sent = []
+    global send
+    real_send, send = send, lambda ev: sent.append(ev)
+    d = tempfile.mkdtemp()
+    db = db_open(os.path.join(d, "t.db"))
+    ag = {"id": "001", "name": "web01", "ip": "10.0.0.5"}
+
+    def A(rid, lvl, tac=None, **data):
+        return {"id": f"a{rid}", "agent": ag, "data": data,
+                "rule": {"id": rid, "level": lvl, "description": f"r{rid}", "groups": ["x"],
+                         "mitre": {"tactic": tac or []}}}
+
+    t = 1000.0
+    # entities: junk dropped, DOMAIN\ stripped, machine accounts dropped, agent 000 dropped
+    assert entities({"agent": {"id": "000"}, "data": {"srcip": "-", "dstuser": "CORP\\Ali",
+                     "srcuser": "PC01$"}}) == {("user", "ali")}
+    # a single alert with many tactics (e.g. T1078) does not open an offense alone
+    lone = A("8000", 13, ["A", "B", "C", "D", "E"], srcip="7.7.7.7"); lone["agent"] = {"id": "000"}
+    assert process(lone, db, t) == []
+    # one noisy rule repeated does not open an offense
+    for i in range(20):
+        assert process(A("5710", 10, srcip="1.2.3.4"), db, t + i) == []
+    # distinct rules + tactics do
+    assert process(A("5712", 10, ["Credential Access"], srcip="1.2.3.4"), db, t + 30) == []
+    r = process(A("5715", 12, ["Initial Access"], srcip="1.2.3.4"), db, t + 31)
+    off = [e for e in r if e["offense"]["entity_type"] == "srcip"]
+    assert len(off) == 1 and off[0]["offense"]["score"] == 10 + 10 + 12 + 10, off
+    assert "srcip 1.2.3.4" in off[0]["offense"]["summary"]
+    assert len(r) == 1 and off[0]["offense"]["related_entities"] == ["agent web01"], r
+    # cooldown: same entity does not re-fire without escalation
+    assert not [e for e in process(A("5716", 5, srcip="1.2.3.4"), db, t + 40)
+                if e["offense"]["entity_type"] == "srcip"]
+    # escalation re-fires
+    big = [process(A(f"9{i}", 15, [f"T{i}"], srcip="1.2.3.4"), db, t + 50 + i) for i in range(3)]
+    assert any(e["offense"]["entity_type"] == "srcip" for r in big for e in r)
+    # loop guard
+    own = A("119901", 15, srcip="9.9.9.9"); own["rule"]["groups"] = ["offense"]
+    assert process(own, db, t + 60) == []
+    # window expiry: old events gone, new lone alert does not fire
+    assert process(A("777", 15, srcip="1.2.3.4"), db, t + WINDOW + 100) == []
+    # main(): reads alert file from argv; single-agent offense is routed to the agent
+    sent.clear()
+    globals()["DB"] = os.path.join(d, "m.db")
+    for i, rid in enumerate(["1", "2", "3", "4"]):
+        p = os.path.join(d, f"al{i}.json")
+        with open(p, "w") as f:
+            json.dump(A(rid, 12, [f"T{rid}"], srcip="5.5.5.5"), f)
+        main(["custom-offense", p, "", ""])
+    assert sent and sent[0]["_agent"]["id"] == "001", sent
+    send = real_send
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:2] == ["--selftest"] else main(sys.argv)

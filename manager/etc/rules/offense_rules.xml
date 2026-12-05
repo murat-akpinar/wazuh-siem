@@ -1,0 +1,32 @@
+<!-- Offense engine rules. ID 119900-119909. Proje bloğu: 119900-119999 (SOCFortress ile çakışmıyor). -->
+<group name="offense,">
+
+  <rule id="119900" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^offense$</field>
+    <description>Offense engine messages.</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <rule id="119901" level="10">
+    <if_sid>119900</if_sid>
+    <field name="offense.severity">^medium$</field>
+    <description>OFFENSE (orta): $(offense.summary)</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <rule id="119902" level="12">
+    <if_sid>119900</if_sid>
+    <field name="offense.severity">^high$</field>
+    <description>OFFENSE (yüksek): $(offense.summary)</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <rule id="119903" level="14">
+    <if_sid>119900</if_sid>
+    <field name="offense.severity">^critical$</field>
+    <description>OFFENSE (kritik): $(offense.summary)</description>
+    <options>no_full_log</options>
+  </rule>
+
+</group>

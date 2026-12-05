@@ -1,0 +1,34 @@
+<!-- FIM kuralları. ID 119930-119949. 550=değişti, 553=silindi, 554=eklendi (4.14 ruleset). -->
+<group name="local,syscheck,">
+
+  <!-- Web dizinine script dosyası eklendi = olası webshell -->
+  <rule id="119930" level="13">
+    <if_sid>554</if_sid>
+    <field name="file" type="pcre2">(?i)(/var/www/|\\inetpub\\).*\.(php|phtml|jsp|aspx?)$</field>
+    <description>Web dizinine script dosyası eklendi: $(file)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+  </rule>
+
+  <!-- SSH authorized_keys değişti/eklendi = kalıcılık -->
+  <rule id="119931" level="12">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">authorized_keys$</field>
+    <description>authorized_keys değişti: $(file)</description>
+    <mitre>
+      <id>T1098.004</id>
+    </mitre>
+  </rule>
+
+  <!-- hosts dosyası değişti -->
+  <rule id="119932" level="10">
+    <if_sid>550</if_sid>
+    <field name="file" type="pcre2">(?i)(^/etc/hosts$|\\drivers\\etc\\hosts$)</field>
+    <description>hosts dosyası değişti: $(file)</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+  </rule>
+
+</group>

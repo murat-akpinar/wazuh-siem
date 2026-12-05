@@ -1,0 +1,7 @@
+#!/usr/bin/with-contenv sh
+# 0-wazuh-init'ten sonra çalışır: kopyalanan proje dosyaları root:root kalıyor,
+# wazuh kullanıcısının okuyup (grup dizinlerine merged.mg) yazabilmesi için düzelt.
+W=/var/ossec
+chown -R wazuh:wazuh $W/etc/rules $W/etc/decoders $W/etc/lists $W/etc/shared
+chown root:wazuh $W/integrations/custom-offense && chmod 750 $W/integrations/custom-offense
+install -d -o wazuh -g wazuh -m 750 $W/var/offense

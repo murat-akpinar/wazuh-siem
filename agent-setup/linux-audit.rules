@@ -1,0 +1,5 @@
+## Wazuh komut izleme: her execve'yi "audit-wazuh-c" anahtariyla kaydeder.
+## Kurulum (her Linux ajanda, root):
+##   sudo cp linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
+-a exit,always -F arch=b64 -S execve -k audit-wazuh-c
+-a exit,always -F arch=b32 -S execve -k audit-wazuh-c
