@@ -214,11 +214,12 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 | `SOC Overview` | 24 h, auto refresh 30 s | Start here: see the table below |
 | `MITRE ATT&CK` | 24 h | Tactics, techniques, tactics per agent, MITRE-tagged events |
 | `Authentication` | 24 h | Failed logins by source IP and by user, successful logins (user + source IP), auth events |
-| `Commands (auditd)` | 24 h | Programs per agent, commands by user (auid/uid), command lines, base64 hits (119950). Only unsilenced commands; the rest is in `wazuh-archives-*` |
+| `Commands (auditd)` | 24 h | Project command detections (11995x/11996x: webshell, reverse shell, shadow read, discovery burst, log wiping...), programs per agent, commands by user (auid/uid), command lines, base64 hits (119950). Only unsilenced commands; the rest is in `wazuh-archives-*` |
 | `File integrity (FIM)` | 24 h | Event types, changed paths, events with hash |
 | `SCA (CIS hardening)` | 24 h | Pass/fail ratio, results per CIS policy, failed checks per agent |
 | `Web traffic` | 24 h | Requests over time by status, status codes, top clients and URLs (every request, from `wazuh-archives-*`); web attacks over time, attacking IPs, attacked URLs, attack events |
-| `Threat Hunting` | 7 d | Hunt starting points: source IPs by distinct rules, IPs active outside web, web server user commands (119953), download/tunnel/encode commands and rarest programs (from `wazuh-archives-*`, silenced ones included), which process changed which file (FIM whodata), successful logins over time per user, project FIM/persistence rules. Click a value to filter the whole board |
+| `Threat Hunting` | 7 d | Hunt starting points: source IPs by distinct rules, IPs active outside web, web server user commands (119953), download/tunnel/encode commands and rarest programs (from `wazuh-archives-*`, silenced ones included), which process changed which file (FIM whodata), successful logins over time per user, project FIM/persistence/ransomware rules (11993x/11994x), lateral movement / UEBA / slow correlation (119914, 119918-19, 119922-24). Click a value to filter the whole board |
+| `SIEM Health` | 24 h, auto refresh 30 s | Is the SIEM still seeing everything: health check failures (119916, auditd silent 119917, agent silent 119964), events per agent over time (a gap = silent agent), hourly canary (a gap = alert pipeline broken), alerts per agent |
 | `Vulnerabilities` | 7 d (KEV) | Severity, CVEs per agent, top packages, KEV CVEs, Critical/High list by CVSS, container images (Trivy: distinct CVEs per image, top packages, KEV, critical list). The inventory has no time field, so it always shows the current state |
 
 **`SOC Overview` contents:**

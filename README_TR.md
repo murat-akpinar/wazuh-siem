@@ -192,10 +192,12 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 | `SOC Overview` | 24 saat, 30 sn'de bir yenilenir | Başlangıç noktası: aşağıdaki tablo |
 | `MITRE ATT&CK` | 24 saat | Taktikler, teknikler, ajan başına taktikler, MITRE etiketli olaylar |
 | `Authentication` | 24 saat | Kaynak IP'ye ve kullanıcıya göre başarısız girişler, başarılı girişler (kullanıcı + kaynak IP), giriş olayları |
-| `Commands (auditd)` | 24 saat | Ajan başına programlar, kullanıcıya göre komutlar (auid/uid), komut satırları, base64 (119950). Sadece susturulmamış komutlar; gerisi `wazuh-archives-*`'te |
+| `Commands (auditd)` | 24 saat | Proje komut tespitleri (11995x/11996x: webshell, reverse shell, shadow okuma, keşif patlaması, log silme...), ajan başına programlar, kullanıcıya göre komutlar (auid/uid), komut satırları, base64 (119950). Sadece susturulmamış komutlar; gerisi `wazuh-archives-*`'te |
 | `File integrity (FIM)` | 24 saat | Olay türleri, değişen yollar, hash'li olaylar |
 | `SCA (CIS hardening)` | 24 saat | Geçti/kaldı oranı, CIS politikası başına sonuçlar, ajan başına başarısız kontroller |
 | `Web traffic` | 24 saat | Duruma göre zaman içinde istekler, durum kodları, en çok istek yapan istemciler ve URL'ler (tüm istekler, `wazuh-archives-*`'ten); zaman içinde web saldırıları, saldıran IP'ler, saldırılan URL'ler, saldırı olayları |
+| `Threat Hunting` | 7 gün | Av başlangıç noktaları: farklı kural sayısına göre kaynak IP'ler, web dışında da görünen IP'ler, web sunucusu kullanıcısının komutları (119953), indirme/tünel/kodlama komutları ve en nadir programlar (`wazuh-archives-*`'ten, susturulanlar dahil), hangi süreç hangi dosyayı değiştirdi (FIM whodata), kullanıcı başına zaman içinde başarılı girişler, proje FIM/kalıcılık/fidye kuralları (11993x/11994x), yayılma / UEBA / yavaş korelasyon (119914, 119918-19, 119922-24). Bir değere tıklamak tüm panoyu filtreler |
+| `SIEM Health` | 24 saat, 30 sn'de bir yenilenir | SIEM hâlâ her şeyi görüyor mu: sağlık kontrolü hataları (119916, auditd sustu 119917, ajan sustu 119964), ajan başına zaman içinde olaylar (boşluk = susan ajan), saatlik canary (boşluk = alarm hattı bozuk), ajan başına alarmlar |
 | `Vulnerabilities` | 7 gün (KEV) | Önem derecesi, ajan başına CVE, en çok etkilenen paketler, KEV CVE'leri, CVSS'e göre Critical/High listesi, container imajları (Trivy: imaj başına tekil CVE, en çok etkilenen paketler, KEV, kritik listesi). Envanterde zaman alanı yok, her zaman güncel durumu gösterir |
 
 **`SOC Overview` içeriği:**

@@ -170,9 +170,13 @@ def build():
                  "data.audit.execve.a3", "data.audit.auid", "data.audit.cwd"])
     c4 = search("cmd-base64", "Commands base64 (119950)", "rule.id:119950",
                 ["agent.name", "data.audit.execve.a1", "data.audit.execve.a2", "data.audit.cwd"])
+    c5 = search("cmd-project", "Commands Project detections (11995x / 11996x)",
+                "rule.id:(11995* or 11996*)",
+                ["rule.level", "agent.name", "rule.description", "data.audit.exe",
+                 "data.audit.execve.a1", "data.audit.execve.a2", "data.audit.auid"])
     out["commands"] = dashboard("cmd-overview", "Commands (auditd)",
-                                [[(c1, 24), (c2, 24)], [(c3, 48)], [(c4, 48)]],
-                                [c1, c2, c3, c4], [ALERTS])
+                                [[(c5, 48)], [(c1, 24), (c2, 24)], [(c3, 48)], [(c4, 48)]],
+                                [c1, c2, c3, c4, c5], [ALERTS])
 
     # --- File integrity
     q = "rule.groups:(syscheck or malware)"  # 119940 (malicious hash) is FIM-based but grouped malware
@@ -274,14 +278,33 @@ def build():
                "syscheck.audit.process.name:*", sizes=[5, 15, 10, 3])
     h7 = bars("hunt-logins", "Hunt Successful logins over time (by user: odd hours?)",
               "rule.groups:authentication_success", split="data.dstuser")
-    h8 = search("hunt-persistence", "Hunt Project FIM / persistence rules (1199 3x)",
-                "rule.id:11993*", ["rule.level", "agent.name", "rule.id", "syscheck.path",
+    h8 = search("hunt-persistence", "Hunt Project FIM / persistence / ransomware rules (11993x, 11994x)",
+                "rule.id:(11993* or 11994*)", ["rule.level", "agent.name", "rule.id", "syscheck.path",
                                    "syscheck.audit.login_user.name", "syscheck.audit.process.name"])
+    h9 = search("hunt-lateral", "Hunt Lateral movement / UEBA / slow correlation "
+                "(119914, 119918-19, 119922-24)", "rule.id:(119914 or 119918 or 119919 or 119922 "
+                "or 119923 or 119924)",
+                ["rule.level", "agent.name", "data.srcip", "rule.description",
+                 "data.lateral.source_agent", "data.lateral.pivot", "data.ueba.user",
+                 "data.ueba.reasons", "data.slow.attacks"])
     out["hunting"] = dashboard("hunt-overview", "Threat Hunting",
-                               [[(h1, 24), (h2, 24)], [(h3, 48)], [(h4, 48)],
+                               [[(h1, 24), (h2, 24)], [(h9, 48)], [(h3, 48)], [(h4, 48)],
                                 [(h5, 24), (h6, 24)], [(h7, 48)], [(h8, 48)]],
-                               [h1, h2, h3, h4, h5, h6, h7, h8], [ALERTS, ARCHIVES],
+                               [h1, h2, h3, h4, h5, h6, h7, h8, h9], [ALERTS, ARCHIVES],
                                time_from="now-7d")
+
+    # --- SIEM health: is the SIEM itself still seeing everything (integrations/siem-health)
+    e1 = bars("health-agent-events", "Health Events per agent (a gap = silent agent)", idx=ARCHIVES,
+              split="agent.name")
+    e2 = bars("health-canary", "Health Canary per hour (a gap = alert pipeline broken)",
+              "rule.id:119915")
+    e3 = search("health-failures", "Health Check failures (119916 / 119917 / 119964)",
+                "rule.id:(119916 or 119917 or 119964)",
+                ["rule.level", "agent.name", "data.siem_health.check", "data.siem_health.detail"])
+    e4 = table("health-agent-alerts", "Health Alerts per agent", ["agent.name"], sizes=[20])
+    out["health"] = dashboard("health-overview", "SIEM Health",
+                              [[(e3, 48)], [(e1, 48)], [(e2, 32), (e4, 16)]],
+                              [e1, e2, e3, e4], [ALERTS, ARCHIVES], refresh=True)
     return out
 
 
