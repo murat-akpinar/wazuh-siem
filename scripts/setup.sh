@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-shot setup: 90-day ISM retention policy + SOC dashboard objects. Runs automatically as
+# One-shot setup: 90-day ISM retention policy, SOC dashboard objects, anomaly detectors. Runs automatically as
 # the wazuh.setup compose service on every `up`; idempotent. Existing dashboard objects are
 # not overwritten, so edits made in the UI survive. Manual run from the repo root:
 #   sh scripts/setup.sh
@@ -22,4 +22,17 @@ curl -sk -u "$A" -X POST "$U/_plugins/_ism/add/wazuh-alerts-*,wazuh-archives-*" 
 
 for f in config/dashboards/*.ndjson; do
   curl -sk -u "$A" -X POST "$D/api/saved_objects/_import" -H "osd-xsrf: true" --form "file=@$f"; echo
+done
+
+# Anomaly detectors: create + start only when new; an existing name is left alone (it may
+# have been stopped or tuned on purpose in the UI)
+for f in config/anomaly/*.json; do
+  r=$(curl -sk -u "$A" -X POST "$U/_plugins/_anomaly_detection/detectors" -H 'Content-Type: application/json' -d @"$f")
+  id=$(echo "$r" | grep -o '"_id":"[^"]*"' | head -1 | cut -d'"' -f4)
+  if [ -n "$id" ]; then
+    curl -sk -u "$A" -X POST "$U/_plugins/_anomaly_detection/detectors/$id/_start" >/dev/null
+    echo "$f: created + started ($id)"
+  else
+    echo "$f: exists, skipped"
+  fi
 done

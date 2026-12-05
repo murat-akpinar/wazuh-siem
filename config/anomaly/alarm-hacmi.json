@@ -1,0 +1,50 @@
+{
+ "name": "wazuh-alarm-hacmi",
+ "description": "Ajan başına alarm sayısı ve en yüksek seviye normalden saparsa",
+ "time_field": "timestamp",
+ "indices": [
+  "wazuh-alerts-*"
+ ],
+ "filter_query": {
+  "match_all": {}
+ },
+ "feature_attributes": [
+  {
+   "feature_name": "alarm_sayisi",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "alarm_sayisi": {
+     "value_count": {
+      "field": "rule.id"
+     }
+    }
+   }
+  },
+  {
+   "feature_name": "max_seviye",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "max_seviye": {
+     "max": {
+      "field": "rule.level"
+     }
+    }
+   }
+  }
+ ],
+ "detection_interval": {
+  "period": {
+   "interval": 10,
+   "unit": "Minutes"
+  }
+ },
+ "window_delay": {
+  "period": {
+   "interval": 1,
+   "unit": "Minutes"
+  }
+ },
+ "category_field": [
+  "agent.name"
+ ]
+}

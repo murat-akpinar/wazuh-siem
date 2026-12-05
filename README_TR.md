@@ -75,6 +75,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
+- **Anomali tespiti:** `config/anomaly/` altında ajan başına üç OpenSearch detektörü var (alarm hacmi + en yüksek seviye, susturulmamış komut hacmi + farklı program sayısı, başarısız giriş + farklı kaynak IP), 10 dakikalık aralık. Yoksa `wazuh.setup` oluşturup başlatır; ilk sonuç için ~5 saatlik veri gerekir.
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları

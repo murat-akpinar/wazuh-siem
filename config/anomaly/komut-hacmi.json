@@ -1,0 +1,52 @@
+{
+ "name": "wazuh-komut-hacmi",
+ "description": "Ajan başına susturulmamış komut (auditd execve) sayısı ve farklı program sayısı; webshell/saldırgan komut serisi",
+ "time_field": "timestamp",
+ "indices": [
+  "wazuh-alerts-*"
+ ],
+ "filter_query": {
+  "term": {
+   "rule.groups": "audit_command"
+  }
+ },
+ "feature_attributes": [
+  {
+   "feature_name": "komut_sayisi",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "komut_sayisi": {
+     "value_count": {
+      "field": "rule.id"
+     }
+    }
+   }
+  },
+  {
+   "feature_name": "farkli_program",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "farkli_program": {
+     "cardinality": {
+      "field": "data.audit.exe"
+     }
+    }
+   }
+  }
+ ],
+ "detection_interval": {
+  "period": {
+   "interval": 10,
+   "unit": "Minutes"
+  }
+ },
+ "window_delay": {
+  "period": {
+   "interval": 1,
+   "unit": "Minutes"
+  }
+ },
+ "category_field": [
+  "agent.name"
+ ]
+}

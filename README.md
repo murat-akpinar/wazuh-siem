@@ -75,6 +75,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
+- **Anomaly detection:** `config/anomaly/` holds three OpenSearch detectors per agent (alert volume + max level, unsilenced command volume + distinct programs, failed logins + distinct source IPs), 10-minute interval. Created and started by `wazuh.setup` when missing; they need ~5 h of data before the first results.
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions

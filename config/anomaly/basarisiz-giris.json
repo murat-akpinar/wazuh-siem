@@ -1,0 +1,52 @@
+{
+ "name": "wazuh-basarisiz-giris",
+ "description": "Ajan başına başarısız giriş sayısı ve farklı kaynak IP sayısı (brute force, password spraying)",
+ "time_field": "timestamp",
+ "indices": [
+  "wazuh-alerts-*"
+ ],
+ "filter_query": {
+  "term": {
+   "rule.groups": "authentication_failed"
+  }
+ },
+ "feature_attributes": [
+  {
+   "feature_name": "basarisiz_giris",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "basarisiz_giris": {
+     "value_count": {
+      "field": "rule.id"
+     }
+    }
+   }
+  },
+  {
+   "feature_name": "farkli_ip",
+   "feature_enabled": true,
+   "aggregation_query": {
+    "farkli_ip": {
+     "cardinality": {
+      "field": "data.srcip"
+     }
+    }
+   }
+  }
+ ],
+ "detection_interval": {
+  "period": {
+   "interval": 10,
+   "unit": "Minutes"
+  }
+ },
+ "window_delay": {
+  "period": {
+   "interval": 1,
+   "unit": "Minutes"
+  }
+ },
+ "category_field": [
+  "agent.name"
+ ]
+}
