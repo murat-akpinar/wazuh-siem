@@ -46,4 +46,12 @@
     <description>Command run by the Wazuh agent (noise)</description>
   </rule>
 
+  <!-- Docker puts every container's veth into promiscuous mode (bridge member): one 80710
+       (level 10) per container start. Only veth*; promiscuous on a real NIC still alerts. -->
+  <rule id="119954" level="0">
+    <if_sid>80710</if_sid>
+    <field name="audit.dev">^veth</field>
+    <description>Container veth promiscuous mode (docker bridge, noise)</description>
+  </rule>
+
 </group>

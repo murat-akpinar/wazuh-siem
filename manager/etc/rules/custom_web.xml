@@ -25,11 +25,12 @@
     </mitre>
   </rule>
 
-  <!-- Log4Shell / JNDI lookup -->
+  <!-- Log4Shell / JNDI lookup. Raw line, not just the URL: sprays mostly put it in the
+       User-Agent or Referer (measured on lab nginx) -->
   <rule id="119982" level="12">
     <if_group>accesslog</if_group>
-    <url type="pcre2">(?i)(\$|%24)(\{|%7b)(jndi|lower|upper|env|sys|::-)</url>
-    <description>Log4Shell (JNDI) attempt in URL from $(srcip): $(url)</description>
+    <regex type="pcre2">(?i)(\$|%24)(\{|%7b)(jndi|lower|upper|env|sys|::-)</regex>
+    <description>Log4Shell (JNDI) attempt from $(srcip): $(url)</description>
     <mitre>
       <id>T1190</id>
     </mitre>
@@ -99,6 +100,30 @@
     <description>Large web request (10 MB+) from $(srcip): $(url)</description>
     <mitre>
       <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- SQL injection probes stock 31103 misses (it needs select/union/where): a quote right after
+       a parameter value, boolean/comment tails, time-based functions. Level 7 like 31103 -->
+  <rule id="119989" level="7">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)=[\w.-]*('|%27)(%20|\+|\s)*($|&amp;|--|#|%23|\)|%29|(or|and)(%20|\+|\s))|(sleep|benchmark|pg_sleep)(\(|%28)|waitfor(%20|\+|\s)+delay|(%20|\+|\s)order(%20|\+|\s)+by(%20|\+|\s)+\d</url>
+    <description>SQL injection probe in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>sql_injection,</group>
+  </rule>
+
+  <!-- Secret / config file probes (.env, .git, cloud keys, Spring actuator, phpunit RCE).
+       Level 6 on purpose: every internet scanner sends these; below level 10 they add no
+       MITRE bonus in the offense engine. ID outside 119980-89 (block full). -->
+  <rule id="119925" level="6">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)/\.(env|git/|svn/|aws/|ssh/|htpasswd|docker/config|kube/config)|/actuator/(env|heapdump|configprops)|eval-stdin\.php|/wp-config\.php\.|/(id_rsa|id_ed25519|credentials\.json|secrets\.ya?ml)(\?|$)</url>
+    <description>Secret/config file probe in URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1595.003</id>
     </mitre>
   </rule>
 

@@ -1,0 +1,2 @@
+type=ANOM_PROMISCUOUS msg=audit(1796488922.297:125746): dev=veth8f9a3bf prom=256 old_prom=0 auid=4294967295 uid=0 gid=0 ses=4294967295AUID="unset" UID="root" GID="root"
+type=ANOM_PROMISCUOUS msg=audit(1796488922.297:125747): dev=eth0 prom=256 old_prom=0 auid=1000 uid=0 gid=0 ses=4AUID="murat" UID="root" GID="root"
