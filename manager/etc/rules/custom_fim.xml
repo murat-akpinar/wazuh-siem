@@ -47,4 +47,64 @@
     </mitre>
   </rule>
 
+  <!-- Persistence points (all under whodata). Writes by the package manager are excluded the
+       same way as 119933 (dnf = python3). ponytail: package maintainer scripts that edit these
+       files with sed/perl/cp (e.g. pam-auth-update) still alert during upgrades; add their
+       process names here if upgrades get noisy. -->
+
+  <!-- /etc/ld.so.preload: loaded into every process; nothing legitimate writes it (rootkit) -->
+  <rule id="119934" level="13">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/etc/ld\.so\.preload$</field>
+    <description>/etc/ld.so.preload written by $(process_name): library preload rootkit?</description>
+    <mitre>
+      <id>T1574.006</id>
+    </mitre>
+  </rule>
+
+  <rule id="119935" level="12">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/etc/sudoers(\.d/|$)</field>
+    <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$</field>
+    <description>sudoers changed by $(process_name): $(file)</description>
+    <mitre>
+      <id>T1548.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Account files written directly (echo >> /etc/passwd, uid 0 backdoor) instead of through
+       the account tools, which also leave auth log records (5902 etc.) -->
+  <rule id="119936" level="12">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/etc/(passwd|shadow|group|gshadow)$</field>
+    <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*|useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|passwd|chpasswd|chage|chfn|chsh|newusers|vipw|vigr|systemd-sysusers)$</field>
+    <description>Account file $(file) written directly by $(process_name), not an account tool</description>
+    <mitre>
+      <id>T1136.001</id>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+  <rule id="119937" level="10">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/etc/(crontab$|cron\.|anacrontab$|systemd/system/[^/]+\.(service|timer)$)|^/var/spool/cron/</field>
+    <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$</field>
+    <description>Scheduled task / service written by $(process_name): $(file)</description>
+    <mitre>
+      <id>T1053.003</id>
+      <id>T1543.002</id>
+    </mitre>
+  </rule>
+
+  <rule id="119938" level="10">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/etc/(pam\.d/|profile$|profile\.d/|bash\.bashrc$|bashrc$|environment$)</field>
+    <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$</field>
+    <description>PAM / login shell config changed by $(process_name): $(file)</description>
+    <mitre>
+      <id>T1556.003</id>
+      <id>T1546.004</id>
+    </mitre>
+  </rule>
+
 </group>

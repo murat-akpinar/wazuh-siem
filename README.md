@@ -70,10 +70,16 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119931 | `authorized_keys` changed (persistence) |
 | 119932 | `hosts` file changed |
 | 119933 | Binary in `/usr/bin` or `/usr/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |
+| 119934 | `/etc/ld.so.preload` written (13, library preload rootkit) |
+| 119935 | sudoers / `sudoers.d` changed, not by the package manager (12) |
+| 119936 | `/etc/passwd`, `shadow`, `group`, `gshadow` written directly, not by an account tool (`useradd`, `passwd`...) or the package manager (12) |
+| 119937 | Cron (`/etc/cron*`, `/var/spool/cron`) or systemd unit in `/etc/systemd/system` written, not by the package manager (10) |
+| 119938 | PAM (`/etc/pam.d`) or login shell config (`profile`, `profile.d`, `bashrc`, `environment`) changed (10) |
 | 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
 | 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
+| 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 | 119972 | Same, on an agent in the `internet-facing` group (level 14). Add servers reachable from the internet to it: `agent_groups -a -i <id> -g internet-facing` (next to their OS group) |
