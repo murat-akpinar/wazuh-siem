@@ -10,7 +10,9 @@ import ipaddress
 import json
 import os
 import ssl
+import stat
 import sys
+import tempfile
 import urllib.request
 
 FEEDS = {  # name: (url, parser)
@@ -63,6 +65,22 @@ def build(manual_lines, feeds):
     return "".join(l + "\n" for l in out)
 
 
+def atomic_write(path, text, owner=None):
+    """Runs as root in directories the wazuh user can write (etc/lists): a random O_EXCL temp
+    name (no planted symlink is followed), owner set on the open fd, then rename."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".blocklist-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            if owner:
+                os.fchown(f.fileno(), *owner)
+            os.fchmod(f.fileno(), 0o640)
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def fetch(name, url):
     """Feed body; falls back to the cached copy when the download fails."""
     path = os.path.join(CACHE, name)
@@ -71,10 +89,8 @@ def fetch(name, url):
         with urllib.request.urlopen(req, timeout=60,
                                     context=ssl.create_default_context(cafile=SYSTEM_CA)) as r:
             body = r.read().decode("utf-8", "replace")
-        os.makedirs(CACHE, exist_ok=True)
-        with open(path + ".tmp", "w") as f:
-            f.write(body)
-        os.replace(path + ".tmp", path)
+        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        atomic_write(path, body)
         return body
     except Exception as e:  # noqa: BLE001 - any failure -> cache
         print(f"blocklist-update: {name} download failed, using cache: {e}", file=sys.stderr)
@@ -94,6 +110,9 @@ def reload_ruleset():
 
 def main():
     feeds = {n: parse(fetch(n, u), kind) for n, (u, kind) in FEEDS.items()}
+    st = os.lstat(LIST)
+    if not stat.S_ISREG(st.st_mode):  # a symlink planted in the wazuh-writable lists dir
+        sys.exit(f"blocklist-update: {LIST} is not a regular file, refusing")
     with open(LIST) as f:
         old = f.read()
     new = build(old.splitlines(), feeds)
@@ -101,11 +120,7 @@ def main():
     if new == old:
         print(f"blocklist-update: unchanged {counts}")
         return
-    with open(LIST + ".tmp", "w") as f:
-        f.write(new)
-    st = os.stat(LIST)
-    os.chown(LIST + ".tmp", st.st_uid, st.st_gid)
-    os.replace(LIST + ".tmp", LIST)  # keeps working if the reload fails: next restart loads it
+    atomic_write(LIST, new, (st.st_uid, st.st_gid))  # if the reload fails, next restart loads it
     print(f"blocklist-update: {new.count(chr(10))} keys {counts}")
     reload_ruleset()
 
@@ -123,6 +138,14 @@ def selftest():
     old = ["198.51.100.66:test", "7.7.7.7:feed:old", "1.1.1.1:mine"]
     new = build(old, {"x": ["1.1.1.1", "8.8.8.8"]})
     assert new == "198.51.100.66:test\n1.1.1.1:mine\n8.8.8.8:feed:x\n", new
+    # atomic_write: a symlink planted at an old-style temp name is never followed
+    d = tempfile.mkdtemp()
+    target, victim = os.path.join(d, "list"), os.path.join(d, "victim")
+    open(victim, "w").write("keep")
+    os.symlink(victim, target + ".tmp")
+    atomic_write(target, "1.2.3.4:x\n")
+    assert open(victim).read() == "keep" and open(target).read() == "1.2.3.4:x\n"
+    assert oct(os.stat(target).st_mode & 0o777) == "0o640"
     print("selftest ok")
 
 
