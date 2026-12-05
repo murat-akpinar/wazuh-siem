@@ -1,0 +1,230 @@
+{
+ "name": "Wazuh project rules (1199xx)",
+ "versions": {
+  "layer": "4.5",
+  "navigator": "5.1"
+ },
+ "domain": "enterprise-attack",
+ "description": "Techniques covered by the project's own rules; stock Wazuh rules not included",
+ "techniques": [
+  {
+   "techniqueID": "T1027",
+   "score": 2,
+   "comment": "119950, 119983",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1036.005",
+   "score": 1,
+   "comment": "119933",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1053.003",
+   "score": 1,
+   "comment": "119937",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1059.004",
+   "score": 5,
+   "comment": "119953, 119955, 119956, 119980, 119981",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1078",
+   "score": 5,
+   "comment": "119923, 119924, 119910, 119913, 119914",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1083",
+   "score": 1,
+   "comment": "119986",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1090",
+   "score": 1,
+   "comment": "119987",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1095",
+   "score": 2,
+   "comment": "119955, 119956",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1098",
+   "score": 1,
+   "comment": "119936",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1098.004",
+   "score": 1,
+   "comment": "119931",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1105",
+   "score": 1,
+   "comment": "119988",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1110",
+   "score": 2,
+   "comment": "119910, 119914",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1136.001",
+   "score": 1,
+   "comment": "119936",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1140",
+   "score": 1,
+   "comment": "119950",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1190",
+   "score": 9,
+   "comment": "119913, 119980, 119981, 119982, 119983, 119984, 119985, 119986, 119989",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1204.002",
+   "score": 1,
+   "comment": "119940",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1505.003",
+   "score": 2,
+   "comment": "119953, 119930",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1543.002",
+   "score": 1,
+   "comment": "119937",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1546.004",
+   "score": 1,
+   "comment": "119938",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1548.003",
+   "score": 1,
+   "comment": "119935",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1552.005",
+   "score": 1,
+   "comment": "119985",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1554",
+   "score": 1,
+   "comment": "119933",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1556.003",
+   "score": 1,
+   "comment": "119938",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1562.012",
+   "score": 1,
+   "comment": "119917",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1565.001",
+   "score": 1,
+   "comment": "119932",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1572",
+   "score": 1,
+   "comment": "119987",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1574.006",
+   "score": 1,
+   "comment": "119934",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1595",
+   "score": 1,
+   "comment": "119912",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1595.003",
+   "score": 1,
+   "comment": "119925",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1611",
+   "score": 1,
+   "comment": "119957",
+   "enabled": true,
+   "showSubtechniques": true
+  }
+ ],
+ "gradient": {
+  "colors": [
+   "#c6e2ff",
+   "#1f6fd1"
+  ],
+  "minValue": 0,
+  "maxValue": 5
+ },
+ "hideDisabled": false
+}
