@@ -75,7 +75,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
-- **Anomali tespiti:** `config/anomaly/` altında ajan başına üç OpenSearch detektörü var (alarm hacmi + en yüksek seviye, susturulmamış komut hacmi + farklı program sayısı, başarısız giriş + farklı kaynak IP), 10 dakikalık aralık. Yoksa `wazuh.setup` oluşturup başlatır; ilk sonuç için ~5 saatlik veri gerekir.
+- **Anomali tespiti:** `config/anomaly/` altında üç OpenSearch detektörü, bkz. [Panolar ve anomali detektörleri](#panolar-ve-anomali-detektörleri).
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
 
 ## Tasarım kararları
@@ -137,10 +137,32 @@ sudo firewall-cmd --reload
 ```
 > Docker yayınlanan portlarda ufw'yi atlar (iptables'a kendi kuralını yazar). Erişimi gerçekten kısıtlamak için ya `DOCKER-USER` zincirine kural yaz ya da `docker-compose.yml`'de portu belirli IP'ye bağla (`"127.0.0.1:9200:9200"`).
 
-## Panel filtreleri
-`SOC Pano` panosu (`config/dashboards/soc.ndjson`, otomatik yüklenir; var olan nesnelerin üzerine yazılmaz): canlı görünüm (seviye ≥ 12 veya offense), offense'ler, seviye dağılımı, en çok alarm üreten ajanlar, proje kuralları, KEV CVE'leri.
-- Offense'ler: `rule.groups:offense`
-- Proje kuralları: `rule.id:[119900 TO 119999]`
+## Panolar ve anomali detektörleri
+Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/setup.sh`). Var olan nesnelerin üzerine yazılmaz, UI'da yapılan değişiklikler korunur. Birini yeniden yüklemek için UI'dan silip `docker compose up -d` çalıştırın.
+
+**Pano `SOC Overview`** (`config/dashboards/soc.ndjson`, son 24 saat, 30 sn'de bir yenilenir):
+
+| Nesne | Tür | Ne gösterir |
+|---|---|---|
+| `SOC Live` | kayıtlı arama | `rule.level >= 12 or rule.groups:offense`: şu an bakılması gerekenler |
+| `SOC Offenses` | kayıtlı arama | Offense'ler: önem, varlık, skor, MITRE taktikleri, ajanlar |
+| `SOC Alert levels` | pasta | Kural seviyesine göre alarm sayısı |
+| `SOC Top agents` | tablo | En çok alarm üreten ajanlar |
+| `SOC Project rules (1199xx)` | tablo | Proje kurallarının tetiklenme sayısı |
+| `SOC KEV CVEs` | kayıtlı arama | Ajan başına aktif istismar edilen CVE'ler (CISA KEV), paketler, CISA son tarihi |
+| `wazuh-archives-*` | index pattern | Susturulanlar dahil tüm olaylar (Discover) |
+
+**Anomali detektörleri** (`config/anomaly/`, OpenSearch Anomaly Detection, ajan başına, 10 dakikalık aralık). Her biri kendi normalini öğrenir (Random Cut Forest); ilk sonuç için ~5 saatlik veri gerekir, ilk hafta gürültülü olabilir.
+
+| Detektör | Özellikler | Ne yakalar |
+|---|---|---|
+| `wazuh-alert-volume` | `alert_count`, `max_level` | Bir ajanın aniden normalden fazla ya da daha yüksek seviyeli alarm üretmesi |
+| `wazuh-command-volume` | `command_count`, `distinct_programs` | Komut seli / alışılmadık programlar (webshell, elle çalışan saldırgan); sadece susturulmamış komutlar sayılır |
+| `wazuh-failed-logins` | `failed_login_count`, `distinct_source_ips` | Brute force (sayı) ve password spraying (çok sayıda kaynak IP) |
+
+Sonuçlar: Dashboard → OpenSearch Plugins → Anomaly Detection.
+
+Faydalı filtreler: offense'ler `rule.groups:offense` · proje kuralları `rule.id:[119900 TO 119999]`.
 
 ## Yol haritası
 Bildirimler, webshell komut tespiti, Windows/Sysmon.

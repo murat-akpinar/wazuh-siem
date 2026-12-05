@@ -1,6 +1,6 @@
 {
- "name": "wazuh-komut-hacmi",
- "description": "Ajan başına susturulmamış komut (auditd execve) sayısı ve farklı program sayısı; webshell/saldırgan komut serisi",
+ "name": "wazuh-command-volume",
+ "description": "Per agent: unsilenced command (auditd execve) count and distinct programs; webshell / attacker command burst",
  "time_field": "timestamp",
  "indices": [
   "wazuh-alerts-*"
@@ -12,10 +12,10 @@
  },
  "feature_attributes": [
   {
-   "feature_name": "komut_sayisi",
+   "feature_name": "command_count",
    "feature_enabled": true,
    "aggregation_query": {
-    "komut_sayisi": {
+    "command_count": {
      "value_count": {
       "field": "rule.id"
      }
@@ -23,10 +23,10 @@
    }
   },
   {
-   "feature_name": "farkli_program",
+   "feature_name": "distinct_programs",
    "feature_enabled": true,
    "aggregation_query": {
-    "farkli_program": {
+    "distinct_programs": {
      "cardinality": {
       "field": "data.audit.exe"
      }

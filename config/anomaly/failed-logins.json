@@ -1,6 +1,6 @@
 {
- "name": "wazuh-basarisiz-giris",
- "description": "Ajan başına başarısız giriş sayısı ve farklı kaynak IP sayısı (brute force, password spraying)",
+ "name": "wazuh-failed-logins",
+ "description": "Per agent: failed login count and distinct source IPs (brute force, password spraying)",
  "time_field": "timestamp",
  "indices": [
   "wazuh-alerts-*"
@@ -12,10 +12,10 @@
  },
  "feature_attributes": [
   {
-   "feature_name": "basarisiz_giris",
+   "feature_name": "failed_login_count",
    "feature_enabled": true,
    "aggregation_query": {
-    "basarisiz_giris": {
+    "failed_login_count": {
      "value_count": {
       "field": "rule.id"
      }
@@ -23,10 +23,10 @@
    }
   },
   {
-   "feature_name": "farkli_ip",
+   "feature_name": "distinct_source_ips",
    "feature_enabled": true,
    "aggregation_query": {
-    "farkli_ip": {
+    "distinct_source_ips": {
      "cardinality": {
       "field": "data.srcip"
      }

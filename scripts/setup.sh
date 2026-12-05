@@ -20,9 +20,23 @@ q=""; [ -n "$seq" ] && q="?if_seq_no=$(echo "$seq" | grep -o '_seq_no":[0-9]*' |
 curl -sk -u "$A" -X PUT "$U/_plugins/_ism/policies/wazuh-retention$q" -H 'Content-Type: application/json' -d @config/ism-retention.json; echo
 curl -sk -u "$A" -X POST "$U/_plugins/_ism/add/wazuh-alerts-*,wazuh-archives-*" -H 'Content-Type: application/json' -d '{"policy_id":"wazuh-retention"}'; echo
 
+# One object per import: a single conflict makes OSD reject the whole file, so importing the
+# file at once would skip everything as soon as one object exists. Order in the file matters
+# (index pattern, searches/visualizations, then the dashboard that references them).
+tmp=$(mktemp)
 for f in config/dashboards/*.ndjson; do
-  curl -sk -u "$A" -X POST "$D/api/saved_objects/_import" -H "osd-xsrf: true" --form "file=@$f"; echo
+  while IFS= read -r obj; do
+    printf '%s\n' "$obj" > "$tmp"
+    r=$(curl -sk -u "$A" -X POST "$D/api/saved_objects/_import" -H "osd-xsrf: true" --form "file=@$tmp;filename=object.ndjson")
+    id=$(printf '%s' "$obj" | grep -o '"id": *"[^"]*"' | head -1 | cut -d'"' -f4)
+    case $r in
+      *'"success":true'*) echo "$f: $id imported" ;;
+      *'"type":"conflict"'*) echo "$f: $id exists, skipped" ;;
+      *) echo "$f: $id FAILED: $r" >&2 ;;
+    esac
+  done < "$f"
 done
+rm -f "$tmp"
 
 # Anomaly detectors: create + start only when new; an existing name is left alone (it may
 # have been stopped or tuned on purpose in the UI)

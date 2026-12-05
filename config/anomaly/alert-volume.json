@@ -1,6 +1,6 @@
 {
- "name": "wazuh-alarm-hacmi",
- "description": "Ajan başına alarm sayısı ve en yüksek seviye normalden saparsa",
+ "name": "wazuh-alert-volume",
+ "description": "Per agent: alert count and highest rule level deviate from normal",
  "time_field": "timestamp",
  "indices": [
   "wazuh-alerts-*"
@@ -10,10 +10,10 @@
  },
  "feature_attributes": [
   {
-   "feature_name": "alarm_sayisi",
+   "feature_name": "alert_count",
    "feature_enabled": true,
    "aggregation_query": {
-    "alarm_sayisi": {
+    "alert_count": {
      "value_count": {
       "field": "rule.id"
      }
@@ -21,10 +21,10 @@
    }
   },
   {
-   "feature_name": "max_seviye",
+   "feature_name": "max_level",
    "feature_enabled": true,
    "aggregation_query": {
-    "max_seviye": {
+    "max_level": {
      "max": {
       "field": "rule.level"
      }

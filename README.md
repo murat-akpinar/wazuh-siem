@@ -75,7 +75,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
-- **Anomaly detection:** `config/anomaly/` holds three OpenSearch detectors per agent (alert volume + max level, unsilenced command volume + distinct programs, failed logins + distinct source IPs), 10-minute interval. Created and started by `wazuh.setup` when missing; they need ~5 h of data before the first results.
+- **Anomaly detection:** three OpenSearch detectors in `config/anomaly/`, see [Dashboards and anomaly detectors](#dashboards-and-anomaly-detectors).
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
 
 ## Design decisions
@@ -137,10 +137,32 @@ sudo firewall-cmd --reload
 ```
 > Docker bypasses ufw for published ports (it writes its own iptables rules). To really restrict access, add rules to the `DOCKER-USER` chain or bind the port to a specific IP in `docker-compose.yml` (`"127.0.0.1:9200:9200"`).
 
-## Dashboard filters
-`SOC Pano` dashboard (`config/dashboards/soc.ndjson`, imported automatically; existing objects are not overwritten): live view (level ≥ 12 or offense), offenses, level distribution, top agents, project rules, KEV CVEs.
-- Offenses: `rule.groups:offense`
-- Project rules: `rule.id:[119900 TO 119999]`
+## Dashboards and anomaly detectors
+Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scripts/setup.sh`). Existing objects are never overwritten, so changes made in the UI survive; to reload one, delete it in the UI and run `docker compose up -d` again.
+
+**Dashboard `SOC Overview`** (`config/dashboards/soc.ndjson`, last 24 h, refreshes every 30 s):
+
+| Object | Type | Shows |
+|---|---|---|
+| `SOC Live` | saved search | `rule.level >= 12 or rule.groups:offense`: what needs a look now |
+| `SOC Offenses` | saved search | Offenses with severity, entity, score, MITRE tactics, agents |
+| `SOC Alert levels` | pie | Alert count per rule level |
+| `SOC Top agents` | table | Agents producing the most alerts |
+| `SOC Project rules (1199xx)` | table | Hits per project rule |
+| `SOC KEV CVEs` | saved search | Actively exploited CVEs (CISA KEV) per agent, packages, CISA due date |
+| `wazuh-archives-*` | index pattern | Every event, including silenced ones (Discover) |
+
+**Anomaly detectors** (`config/anomaly/`, OpenSearch Anomaly Detection, per agent, 10-minute interval). Each learns its own baseline (Random Cut Forest) and needs ~5 h of data before the first results; expect noise in the first week.
+
+| Detector | Features | Catches |
+|---|---|---|
+| `wazuh-alert-volume` | `alert_count`, `max_level` | An agent suddenly producing more or higher-level alerts than usual |
+| `wazuh-command-volume` | `command_count`, `distinct_programs` | A burst of commands / unusual programs (webshell, hands-on-keyboard attacker); only unsilenced commands count |
+| `wazuh-failed-logins` | `failed_login_count`, `distinct_source_ips` | Brute force (count) and password spraying (many source IPs) |
+
+Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
+
+Useful filters: offenses `rule.groups:offense` · project rules `rule.id:[119900 TO 119999]`.
 
 ## Roadmap
 Notifications, webshell command detection, Windows/Sysmon.
