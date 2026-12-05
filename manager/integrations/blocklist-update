@@ -1,0 +1,130 @@
+#!/var/ossec/framework/python/bin/python3
+"""Refreshes the CDB list etc/lists/blocklist-ip (rules 119911, 119912) from public attacker
+feeds, then reloads the analysisd ruleset (no manager restart). Feed lines carry the value
+"feed:<name>" and are replaced on every run; any other line is a manual entry and is kept.
+Stdlib + the manager's own framework. Run by a command wodle (ossec.conf).
+
+Self-test: blocklist-update --selftest
+"""
+import ipaddress
+import json
+import os
+import ssl
+import sys
+import urllib.request
+
+FEEDS = {  # name: (url, parser)
+    "blocklist.de": ("https://lists.blocklist.de/lists/all.txt", "lines"),       # ssh/web/mail attackers, 48 h
+    "spamhaus-drop": ("https://www.spamhaus.org/drop/drop_v4.json", "spamhaus"),  # hijacked netblocks
+    "feodo": ("https://feodotracker.abuse.ch/downloads/ipblocklist.txt", "lines"),  # botnet C2
+}
+LIST = "/var/ossec/etc/lists/blocklist-ip"
+CACHE = "/var/ossec/var/blocklist"
+SYSTEM_CA = "/etc/pki/tls/certs/ca-bundle.crt"  # embedded python has no CA path of its own
+UA = "Mozilla/5.0 (compatible; blocklist-update)"  # blocklist.de answers 403 to Python-urllib
+
+
+def parse(text, kind):
+    """Feed body -> list of IPv4 addresses / networks (strings)."""
+    if kind == "spamhaus":  # NDJSON, last line is metadata
+        return [json.loads(l)["cidr"] for l in text.splitlines() if '"cidr"' in l]
+    return [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+
+
+def keys(entry):
+    """CDB address_match_key keys for one IPv4 address or network: a full address, or a prefix
+    ending in '.' on an octet boundary (CDB has no CIDR). Bad/IPv6/too broad -> []."""
+    try:
+        net = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return []
+    if net.version != 4 or net.prefixlen < 8:
+        return []
+    if net.prefixlen == 32:
+        return [str(net.network_address)]
+    octets = -(-net.prefixlen // 8)  # round the prefix up to whole octets
+    return [".".join(str(s.network_address).split(".")[:octets]) + "."
+            for s in net.subnets(new_prefix=octets * 8)] if octets < 4 else \
+           [str(a) for a in net]  # /25-/31: expand to addresses
+
+
+def build(manual_lines, feeds):
+    """manual_lines: current list lines; feeds: {name: [entries]} -> new list text."""
+    out, seen = [], set()
+    for line in manual_lines:
+        k, _, v = line.rstrip("\n").partition(":")
+        if k and not v.startswith("feed:") and k not in seen:
+            out.append(f"{k}:{v}"); seen.add(k)
+    for name in sorted(feeds):
+        for entry in feeds[name]:
+            for k in keys(entry):
+                if k not in seen:
+                    out.append(f"{k}:feed:{name}"); seen.add(k)
+    return "".join(l + "\n" for l in out)
+
+
+def fetch(name, url):
+    """Feed body; falls back to the cached copy when the download fails."""
+    path = os.path.join(CACHE, name)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60,
+                                    context=ssl.create_default_context(cafile=SYSTEM_CA)) as r:
+            body = r.read().decode("utf-8", "replace")
+        os.makedirs(CACHE, exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            f.write(body)
+        os.replace(path + ".tmp", path)
+        return body
+    except Exception as e:  # noqa: BLE001 - any failure -> cache
+        print(f"blocklist-update: {name} download failed, using cache: {e}", file=sys.stderr)
+        try:
+            with open(path) as f:
+                return f.read()
+        except OSError:
+            return ""
+
+
+def reload_ruleset():
+    import asyncio
+    from wazuh.core.analysis import send_reload_ruleset_msg
+    r = asyncio.run(send_reload_ruleset_msg({"module": "blocklist-update"}))
+    print(f"blocklist-update: ruleset reload: {r.success} {getattr(r, 'message', '')}")
+
+
+def main():
+    feeds = {n: parse(fetch(n, u), kind) for n, (u, kind) in FEEDS.items()}
+    with open(LIST) as f:
+        old = f.read()
+    new = build(old.splitlines(), feeds)
+    counts = {n: len(v) for n, v in feeds.items()}
+    if new == old:
+        print(f"blocklist-update: unchanged {counts}")
+        return
+    with open(LIST + ".tmp", "w") as f:
+        f.write(new)
+    st = os.stat(LIST)
+    os.chown(LIST + ".tmp", st.st_uid, st.st_gid)
+    os.replace(LIST + ".tmp", LIST)  # keeps working if the reload fails: next restart loads it
+    print(f"blocklist-update: {new.count(chr(10))} keys {counts}")
+    reload_ruleset()
+
+
+def selftest():
+    assert keys("1.2.3.4") == ["1.2.3.4"]
+    assert keys("10.20.0.0/16") == ["10.20."]
+    assert keys("1.10.16.0/20") == [f"1.10.{i}." for i in range(16, 32)]
+    assert keys("5.0.0.0/7") == [] and keys("2001:db8::1") == [] and keys("junk") == []
+    assert len(keys("9.9.9.0/30")) == 4
+    assert parse('{"cidr":"1.19.0.0/16","sblid":"S"}\n{"type":"metadata"}\n', "spamhaus") == \
+        ["1.19.0.0/16"]
+    assert parse("# c\n1.1.1.1\n\n2.2.2.2\n", "lines") == ["1.1.1.1", "2.2.2.2"]
+    # manual lines kept, old feed lines replaced, manual wins on duplicates
+    old = ["198.51.100.66:test", "7.7.7.7:feed:old", "1.1.1.1:mine"]
+    new = build(old, {"x": ["1.1.1.1", "8.8.8.8"]})
+    assert new == "198.51.100.66:test\n1.1.1.1:mine\n8.8.8.8:feed:x\n", new
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:2] == ["--selftest"] else main()

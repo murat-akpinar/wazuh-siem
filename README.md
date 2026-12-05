@@ -60,7 +60,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119901–119903 | Offense (medium / high / critical) |
 | 119910 | Successful SSH login after brute force |
 | 119911 | Successful login from a blocklisted IP (`lists/blocklist-ip`) |
-| 119912 | Web request from a blocklisted IP |
+| 119912 | Web request from a blocklisted IP. `lists/blocklist-ip` is refreshed every 6 h by `integrations/blocklist-update` (blocklist.de attackers, Spamhaus DROP, abuse.ch Feodo C2; ~35k keys) with a ruleset reload, no restart. Add your own lines as `ip:any-note` (or `a.b.c.:note` for a /24); lines whose value starts with `feed:` are replaced on every run |
 | 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119930 | Script file added to a web directory (webshell) |
