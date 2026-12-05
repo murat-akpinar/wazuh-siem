@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Wazuh active response: move a file flagged as malicious into /var/ossec/quarantine
+(mode 000), never delete it, so it stays as evidence and a false positive can be put back.
+Triggered by 119940 (project hash list) and 87105 (VirusTotal). Result lines go to
+active-responses.log in the stock ar_log_json format -> rules 119941 (quarantined) /
+119942 (refused). Refuses: symlinks and non-regular files, a file whose hash no longer
+matches the alert, system directories (a VirusTotal false positive on a system binary would
+break the host: alert only, a human decides). Stdlib only. Install on Linux agents:
+  install -o root -g wazuh -m 750 quarantine /var/ossec/active-response/bin/
+
+Self-test: quarantine --selftest
+Put back: mv /var/ossec/quarantine/<name> <original path>; chmod/chown as before
+"""
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import time
+
+LOG = "/var/ossec/logs/active-responses.log"
+QDIR = "/var/ossec/quarantine"
+SYSTEM = ("/usr/", "/bin/", "/sbin/", "/lib", "/boot/", "/etc/", "/var/ossec/", "/proc/", "/sys/", "/dev/")
+
+
+def target(alert):
+    """(path, hash algorithm, expected hash) from a 119940 (FIM) or 87105 (VirusTotal) alert."""
+    vt = alert.get("data", {}).get("virustotal", {}).get("source")
+    if vt:
+        return vt.get("file"), "sha1", vt.get("sha1")
+    sc = alert.get("syscheck", {})
+    return sc.get("path"), "sha256", sc.get("sha256_after")
+
+
+def digest(fd, algo):
+    h = hashlib.new(algo)
+    while chunk := os.read(fd, 1 << 20):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def quarantine(path, algo, expected, qdir=QDIR):
+    """-> (result, reason, destination)"""
+    if not path or not expected or not os.path.isabs(path):
+        return "refused", "no path/hash in alert", ""
+    if os.path.normpath(path).startswith(SYSTEM):
+        return "refused", "system directory", ""
+    try:
+        # O_NOFOLLOW: a symlink planted at the path is not followed; checks run on the open fd
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return "refused", "file already gone", ""
+    except OSError as e:
+        return "refused", f"cannot open: {e.strerror}", ""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "refused", "not a regular file", ""
+        if digest(fd, algo) != expected.lower():
+            return "refused", "hash changed since the alert", ""
+        os.makedirs(qdir, mode=0o700, exist_ok=True)
+        dest = os.path.join(qdir, f"{time.strftime('%Y%m%d-%H%M%S')}-{expected[:12]}-{os.path.basename(path)}")
+        os.fchmod(fd, 0)
+        # ponytail: path could be swapped between the hash check and the move; the moved
+        # entry is then the attacker's own file, re-hash in quarantine if that matters
+        shutil.move(path, dest)  # rename, or copy+unlink across filesystems (/tmp on tmpfs)
+        return "quarantined", "", dest
+    finally:
+        os.close(fd)
+
+
+def log(rec):
+    with open(LOG, "a") as f:
+        f.write(f"{time.strftime('%Y/%m/%d %H:%M:%S')} active-response/bin/quarantine: {json.dumps(rec)}\n")
+
+
+def main():
+    msg = json.loads(sys.stdin.readline())
+    if msg.get("command") != "add":
+        return
+    alert = msg["parameters"]["alert"]
+    path, algo, expected = target(alert)
+    # handshake as in the Wazuh sample script: execd answers continue/abort
+    print(json.dumps({"version": 1, "origin": {"name": "quarantine", "module": "active-response"},
+                      "command": "check_keys", "parameters": {"keys": [path or ""]}}), flush=True)
+    if json.loads(sys.stdin.readline() or "{}").get("command") != "continue":
+        return
+    result, reason, dest = quarantine(path, algo, expected)
+    log({"quarantine": {"result": result, "reason": reason, "file": path, "to": dest,
+                        algo: expected, "rule": alert.get("rule", {}).get("id")}})
+
+
+def selftest():
+    import tempfile
+    d = tempfile.mkdtemp()
+    q, f = os.path.join(d, "q"), os.path.join(d, "evil")
+    with open(f, "wb") as fh:
+        fh.write(b"x")
+    sha = hashlib.sha256(b"x").hexdigest()
+    os.symlink(f, os.path.join(d, "link"))
+    assert quarantine(os.path.join(d, "link"), "sha256", sha, q)[1] == "cannot open: Too many levels of symbolic links"
+    assert quarantine(f, "sha256", "0" * 64, q)[1] == "hash changed since the alert"
+    assert quarantine("/usr/bin/ls", "sha256", sha, q)[1] == "system directory"
+    assert quarantine("/usr/../usr/bin/ls", "sha256", sha, q)[1] == "system directory"
+    assert quarantine(d, "sha256", sha, q)[1] == "not a regular file"
+    r, _, dest = quarantine(f, "sha256", sha.upper(), q)
+    assert r == "quarantined" and not os.path.exists(f) and stat.S_IMODE(os.stat(dest).st_mode) == 0
+    assert quarantine(f, "sha256", sha, q)[1] == "file already gone"
+    assert target({"data": {"virustotal": {"source": {"file": "/a", "sha1": "b"}}}}) == ("/a", "sha1", "b")
+    assert target({"syscheck": {"path": "/a", "sha256_after": "c"}}) == ("/a", "sha256", "c")
+    shutil.rmtree(d)
+    print("quarantine selftest ok")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

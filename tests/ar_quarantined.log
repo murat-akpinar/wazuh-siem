@@ -1,0 +1,1 @@
+2026/12/05 18:00:01 active-response/bin/quarantine: {"quarantine": {"result": "quarantined", "reason": "", "file": "/var/www/html/x.php", "to": "/var/ossec/quarantine/20261205-180001-629dc3e537d6-x.php", "sha256": "629dc3e537d611e2da7e5e0274900213e817d4057b344e6cb82bd95dee937d3b", "rule": "119940"}}

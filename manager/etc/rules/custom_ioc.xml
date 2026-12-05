@@ -1,14 +1,32 @@
 <!-- IOC rules. ID 119940-119949. Follows the stock 0999-malicious-ioc-rules.xml pattern. -->
 <group name="local,malware,">
 
-  <!-- Known malicious SHA256 seen by FIM (project IOC list) -->
+  <!-- Known malicious SHA256 seen by FIM (project IOC list). Also a child of the FIM rules
+       that claim the same 554/550 events first (a known webshell .php would otherwise stay
+       119930 and never reach the quarantine active response; happened) -->
   <rule id="119940" level="13">
-    <if_sid>554,550</if_sid>
+    <if_sid>554,550,119930,119933</if_sid>
     <list field="sha256" lookup="match_key">etc/lists/malware-hashes</list>
     <description>Known malicious hash detected: $(file)</description>
     <mitre>
       <id>T1204.002</id>
     </mitre>
+  </rule>
+
+  <!-- agent-setup/quarantine (active response on 119940 / 87105) reports back through
+       active-responses.log; stock ar_log_json decoder, 650 is its catch-all -->
+  <rule id="119941" level="10">
+    <if_sid>650</if_sid>
+    <field name="quarantine.result">^quarantined$</field>
+    <description>Malicious file quarantined: $(quarantine.file) -> $(quarantine.to)</description>
+    <group>active_response,</group>
+  </rule>
+
+  <rule id="119942" level="12">
+    <if_sid>650</if_sid>
+    <field name="quarantine.result">^refused$</field>
+    <description>Malicious file NOT quarantined ($(quarantine.reason)): $(quarantine.file)</description>
+    <group>active_response,</group>
   </rule>
 
 </group>

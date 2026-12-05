@@ -67,7 +67,8 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119931 | `authorized_keys` changed (persistence) |
 | 119932 | `hosts` file changed |
 | 119933 | Binary in `/usr/bin` or `/usr/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |
-| 119940 | Known malicious file hash (`lists/malware-hashes`) |
+| 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
+| 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
@@ -85,6 +86,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
+- **Quarantine (active response):** 119940 (and VirusTotal's 87105 once enabled) runs `agent-setup/quarantine` on the agent: the file is moved to `/var/ossec/quarantine` with mode 000 (kept as evidence, put back with `mv`), never deleted. It re-hashes the file first and refuses symlinks and system directories (`/usr`, `/etc`, `/boot`…; a false positive there would break the host, so only alert 119942). Tested end to end with an EICAR `.php` dropped into `/var/www`. A realtime FIM directory must exist when the agent starts, otherwise it is only seen by the 12-hour scan (restart the agent after creating it). **VirusTotal** is prepared but commented out in `wazuh_manager.conf`: it needs an API key (never commit it) and only sends 119930/119933 files (free tier: 4/min, 500/day).
 - **Container images (Trivy):** Wazuh's vulnerability detector only sees host deb/rpm packages. `agent-setup/trivy-scan` (daily cron on Docker hosts) scans the images of running containers, OS and app dependencies (jar, pip, npm, Go), and writes one line per HIGH/CRITICAL finding to `/var/log/trivy/findings.json`; the agent ships it. It downloads CISA KEV itself and flags matches (119993). Posture, not activity: these rules stay out of the offense engine. Limits: needs internet for the Trivy DB and KEV; findings are re-reported every day.
 - **nginx request size/duration (119987/119988):** append two fields to the combined format: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` and `access_log /var/log/nginx/access.log main;`. The stock decoder still parses the line.
 - **Behind a load balancer:** a log line starting `<client IP> - <LB IP> [...]` (X-Forwarded-For first) decodes with `srcip` = client (tested). If X-Forwarded-For carries a chain (`a, b`), the decoder takes the second address; safer is nginx `set_real_ip_from <LB>; real_ip_header X-Forwarded-For;`, which puts the client in `$remote_addr`.
@@ -113,6 +115,10 @@ Command monitoring on Linux agents:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+Quarantine active response on Linux agents (119940 → `/var/ossec/quarantine`):
+```sh
+sudo install -o root -g wazuh -m 750 agent-setup/quarantine /var/ossec/active-response/bin/
+```
 RHEL/Rocky 9 also needs `sudo dnf install audispd-plugins` for FIM whodata (who changed a file); without it the agent logs "Who-data engine could not start" and falls back to real-time with no user/process.
 Container image scanning on Docker hosts (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
 ```sh
@@ -131,7 +137,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 ```
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
-agent-setup/      → files to install on agents (auditd rules, trivy-scan)
+agent-setup/      → files to install on agents (auditd rules, trivy-scan, quarantine)
 scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup), backup.sh
 tests/            → sample logs + expected rule IDs
 ```

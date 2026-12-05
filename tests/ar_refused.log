@@ -1,0 +1,1 @@
+2026/12/05 18:00:02 active-response/bin/quarantine: {"quarantine": {"result": "refused", "reason": "system directory", "file": "/usr/bin/bc", "to": "", "sha1": "0123456789abcdef0123456789abcdef01234567", "rule": "87105"}}

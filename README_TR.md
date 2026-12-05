@@ -67,7 +67,8 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119931 | `authorized_keys` değişti (kalıcılık) |
 | 119932 | `hosts` dosyası değişti |
 | 119933 | `/usr/bin` veya `/usr/sbin`'e paket yöneticisi dışında dosya eklendi/değişti (whodata süreci ≠ dpkg/rpm/dnf) |
-| 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`) |
+| 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`; EICAR test hash'i içinde) → karantina active response |
+| 119941 / 119942 | Zararlı dosya ajanda karantinaya alındı / alınamadı (sebep: sistem dizini, hash değişti, symlink, dosya yok) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
 | 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12) |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
@@ -84,6 +85,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
+- **Karantina (active response):** 119940 (ve açılınca VirusTotal'ın 87105'i) ajanda `agent-setup/quarantine`'i çalıştırır: dosya `/var/ossec/quarantine`'e mod 000 ile taşınır (kanıt olarak kalır, `mv` ile geri konur), asla silinmez. Önce hash'i yeniden hesaplar; symlink'leri ve sistem dizinlerini (`/usr`, `/etc`, `/boot`…) reddeder (oradaki bir yanlış pozitif sistemi bozar, sadece 119942 alarmı). `/var/www`'ye bırakılan EICAR `.php` ile uçtan uca test edildi. Realtime FIM dizini ajan açılırken var olmalı, yoksa sadece 12 saatlik taramada görülür (dizini oluşturunca ajanı yeniden başlat). **VirusTotal** `wazuh_manager.conf`'ta yorum satırı olarak hazır: API anahtarı gerekir (repoya asla girmez) ve sadece 119930/119933 dosyalarını gönderir (ücretsiz katman: 4/dk, 500/gün).
 - **Container imajları (Trivy):** Wazuh'un zafiyet tespiti sadece host'un deb/rpm paketlerini görür. `agent-setup/trivy-scan` (Docker host'larında günlük cron) çalışan container'ların imajlarını, işletim sistemi ve uygulama bağımlılıklarıyla (jar, pip, npm, Go) tarar, HIGH/CRITICAL bulgu başına bir satırı `/var/log/trivy/findings.json`'a yazar; ajan bunu gönderir. CISA KEV'i kendisi indirip eşleşmeleri işaretler (119993). Bunlar duruş bilgisi, olay değil: offense motoruna girmez. Sınırlar: Trivy DB'si ve KEV için internet gerekir; bulgular her gün yeniden raporlanır.
 - **nginx istek boyutu/süresi (119987/119988):** combined formatın sonuna iki alan ekleyin: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` ve `access_log /var/log/nginx/access.log main;`. Hazır decoder satırı yine çözer.
 - **Load balancer arkasında:** `<istemci IP> - <LB IP> [...]` ile başlayan satır (önce X-Forwarded-For) `srcip` = istemci olarak çözülür (test edildi). X-Forwarded-For zincir taşırsa (`a, b`) decoder ikinci adresi alır; daha sağlamı nginx'te `set_real_ip_from <LB>; real_ip_header X-Forwarded-For;` ile istemciyi `$remote_addr`'a koymak.
@@ -112,6 +114,10 @@ Linux ajanlarında komut izleme:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+Linux ajanlarında karantina active response (119940 → `/var/ossec/quarantine`):
+```sh
+sudo install -o root -g wazuh -m 750 agent-setup/quarantine /var/ossec/active-response/bin/
+```
 RHEL/Rocky 9'da FIM whodata (dosyayı kimin değiştirdiği) için ayrıca `sudo dnf install audispd-plugins` gerekir; yoksa ajan "Who-data engine could not start" yazar ve kullanıcı/süreç bilgisi olmadan real-time'a düşer.
 Docker host'larında container imaj taraması ([Trivy](https://trivy.dev/latest/getting-started/installation/) gerekir):
 ```sh
@@ -130,7 +136,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 ```
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
-agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları, trivy-scan)
+agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları, trivy-scan, quarantine)
 scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır), backup.sh
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
