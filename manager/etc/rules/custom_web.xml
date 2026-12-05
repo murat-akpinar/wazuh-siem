@@ -79,4 +79,27 @@
     </mitre>
   </rule>
 
+  <!-- 119987/119988 need '$request_length $request_time' appended to the nginx log_format
+       (README). Matched on the raw line: a sibling decoder for the two fields broke the stock
+       web-accesslog chain. Long-held request = HTTP tunnel (suo5, reGeorg, Neo-reGeorg). -->
+  <rule id="119987" level="8">
+    <if_group>accesslog</if_group>
+    <regex type="pcre2">" \d+ ([3-9]\d\d|\d{4,})\.\d+$</regex>
+    <description>Web request held open 5+ minutes from $(srcip): $(url) (possible HTTP tunnel)</description>
+    <mitre>
+      <id>T1572</id>
+      <id>T1090</id>
+    </mitre>
+  </rule>
+
+  <!-- 10 MB or more in one request: upload of a tool / archive, or data pushed through a tunnel -->
+  <rule id="119988" level="6">
+    <if_group>accesslog</if_group>
+    <regex type="pcre2">" \d{8,} \d+\.\d+$</regex>
+    <description>Large web request (10 MB+) from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
 </group>

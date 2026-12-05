@@ -74,6 +74,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119991 / 119992 | Container imajı (Trivy): kritik / yüksek CVE |
 | 119993 | Container imajındaki CVE CISA KEV'de (seviye 13) |
 | 119980–119986 | Web isteğinin URL'sinde saldırı: reverse shell, komut enjeksiyonu, Log4Shell, base64 ile gizlenmiş komut, PHP wrapper / dosya dahil etme, bulut metadata SSRF, `/etc/passwd` gibi dosya okuma. Sadece URL: POST gövdesi access log'da yok |
+| 119987 / 119988 | 5 dakikadan uzun açık kalan web isteği (HTTP tüneli: suo5, reGeorg) / 10 MB üstü istek. Aşağıdaki nginx log satırı gerekir |
 
 Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
 
@@ -83,6 +84,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
 - **Container imajları (Trivy):** Wazuh'un zafiyet tespiti sadece host'un deb/rpm paketlerini görür. `agent-setup/trivy-scan` (Docker host'larında günlük cron) çalışan container'ların imajlarını, işletim sistemi ve uygulama bağımlılıklarıyla (jar, pip, npm, Go) tarar, HIGH/CRITICAL bulgu başına bir satırı `/var/log/trivy/findings.json`'a yazar; ajan bunu gönderir. CISA KEV'i kendisi indirip eşleşmeleri işaretler (119993). Bunlar duruş bilgisi, olay değil: offense motoruna girmez. Sınırlar: Trivy DB'si ve KEV için internet gerekir; bulgular her gün yeniden raporlanır.
+- **nginx istek boyutu/süresi (119987/119988):** combined formatın sonuna iki alan ekleyin: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` ve `access_log /var/log/nginx/access.log main;`. Hazır decoder satırı yine çözer.
 - **Web sunucu logları:** Linux ajanları nginx/apache/httpd access ve error loglarını okur (`manager/etc/shared/linux/agent.conf`); hazır web kuralları (SQLi, XSS, traversal, tarayıcılar) çalışır. Web sunucusu Docker'daysa log dizinini host'ta aynı yola bağlayın (ör. `/var/log/nginx`) ya da o dizin için `<localfile>` ekleyin. Web saldırı alarmları (seviye 6) ikinci bir `<integration>` bloğuyla offense motoruna da gider.
 - **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.

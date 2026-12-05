@@ -74,6 +74,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119991 / 119992 | Container image (Trivy): critical / high CVE |
 | 119993 | Container image CVE is in CISA KEV (level 13) |
 | 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell, base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |
+| 119987 / 119988 | Web request held open 5+ min (HTTP tunnel: suo5, reGeorg) / request of 10 MB+. Needs the nginx log line below |
 
 The block was chosen not to collide with community rulesets (SOCFortress etc.).
 
@@ -83,6 +84,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
 - **Container images (Trivy):** Wazuh's vulnerability detector only sees host deb/rpm packages. `agent-setup/trivy-scan` (daily cron on Docker hosts) scans the images of running containers, OS and app dependencies (jar, pip, npm, Go), and writes one line per HIGH/CRITICAL finding to `/var/log/trivy/findings.json`; the agent ships it. It downloads CISA KEV itself and flags matches (119993). Posture, not activity: these rules stay out of the offense engine. Limits: needs internet for the Trivy DB and KEV; findings are re-reported every day.
+- **nginx request size/duration (119987/119988):** append two fields to the combined format: `log_format main '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_length $request_time';` and `access_log /var/log/nginx/access.log main;`. The stock decoder still parses the line.
 - **Web server logs:** Linux agents read nginx/apache/httpd access and error logs (`manager/etc/shared/linux/agent.conf`); the stock web rules (SQLi, XSS, traversal, scanners) apply. Web server in Docker: bind-mount its log dir to the same host path (e.g. `/var/log/nginx`) or add a `<localfile>` for it. Web attack alerts (level 6) also feed the offense engine through a second `<integration>` block.
 - **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
