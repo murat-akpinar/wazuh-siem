@@ -18,6 +18,7 @@
 - Alert on system binaries written outside the package manager (rule 119933, whodata)
 - Web tunnel and large request rules from nginx request_time/request_length (119987, 119988)
 - Anomaly detector results as Wazuh alerts on the affected server (anomaly-check, rules 119920-119921, SOC panel)
+- Delete manager alert/archive files older than 90 days (log-retention wodle)
 
 ### 🐛 Bug Fixes
 
