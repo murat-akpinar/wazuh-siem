@@ -26,6 +26,30 @@
     </mitre>
   </rule>
 
+  <!-- Reverse shell (ported from SOCFortress Linux execve patterns). auditd hex-encodes an
+       argument that has a space or quote, so each pattern is matched plain OR as uppercase hex
+       ("/dev/tcp/" = 2F6465762F7463702F). Above the noise rules so no allowlist hides it. -->
+  <rule id="119955" level="12">
+    <if_sid>80792</if_sid>
+    <field name="audit.exe" type="pcre2">/(nc|ncat|netcat)(\.[a-z]+)?$</field>
+    <regex type="pcre2"> a\d+="(-e|-c|--exec|--sh-exec|--lua-exec)"</regex>
+    <description>Netcat with command execution: $(audit.exe) (reverse/bind shell)</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1095</id>
+    </mitre>
+  </rule>
+
+  <rule id="119956" level="12">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2"> a\d+=(?:"[^"]*/dev/(tcp|udp)/|[0-9A-F]*2F6465762F(746370|756470)2F)|socat.* a\d+=(?:"(?i:exec|system):|657865633A|73797374656D3A)</regex>
+    <description>Reverse shell: /dev/tcp redirect or socat exec by $(audit.exe)</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1095</id>
+    </mitre>
+  </rule>
+
   <!-- Noise: commands run by the Wazuh agent itself (SCA, syscollector, <localfile> commands).
        Level 0 = no alert; the event stays in wazuh-archives-*. Must stay below 119950.
        NEVER widen this to auid=unset: webshell commands also arrive without auid. -->
