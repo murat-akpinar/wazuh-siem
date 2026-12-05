@@ -31,4 +31,20 @@
     </mitre>
   </rule>
 
+  <!-- System binary added/changed by something other than the package manager (dropped tool,
+       trojaned binary). Needs whodata (Linux: auditd + audispd-plugins on RHEL 9).
+       dnf/yum show up as python3.x, so python is excluded too.
+       ponytail: an attacker writing with python or dpkg/rpm is missed; add a correlation with
+       the package manager's own log if that matters. -->
+  <rule id="119933" level="12">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/usr/s?bin/</field>
+    <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$</field>
+    <description>System binary $(file) written by $(process_name), not the package manager</description>
+    <mitre>
+      <id>T1554</id>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
 </group>

@@ -65,6 +65,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119930 | Script file added to a web directory (webshell) |
 | 119931 | `authorized_keys` changed (persistence) |
 | 119932 | `hosts` file changed |
+| 119933 | Binary in `/usr/bin` or `/usr/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |
 | 119940 | Known malicious file hash (`lists/malware-hashes`) |
 | 119950 | base64 executed (obfuscated command) |
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12) |
@@ -106,6 +107,7 @@ Command monitoring on Linux agents:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+RHEL/Rocky 9 also needs `sudo dnf install audispd-plugins` for FIM whodata (who changed a file); without it the agent logs "Who-data engine could not start" and falls back to real-time with no user/process.
 Container image scanning on Docker hosts (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
 ```sh
 sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/

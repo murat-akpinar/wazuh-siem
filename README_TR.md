@@ -65,6 +65,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119930 | Web dizinine script dosyası eklendi (webshell) |
 | 119931 | `authorized_keys` değişti (kalıcılık) |
 | 119932 | `hosts` dosyası değişti |
+| 119933 | `/usr/bin` veya `/usr/sbin`'e paket yöneticisi dışında dosya eklendi/değişti (whodata süreci ≠ dpkg/rpm/dnf) |
 | 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
 | 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12) |
@@ -106,6 +107,7 @@ Linux ajanlarında komut izleme:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+RHEL/Rocky 9'da FIM whodata (dosyayı kimin değiştirdiği) için ayrıca `sudo dnf install audispd-plugins` gerekir; yoksa ajan "Who-data engine could not start" yazar ve kullanıcı/süreç bilgisi olmadan real-time'a düşer.
 Docker host'larında container imaj taraması ([Trivy](https://trivy.dev/latest/getting-started/installation/) gerekir):
 ```sh
 sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/

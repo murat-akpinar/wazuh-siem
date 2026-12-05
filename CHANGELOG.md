@@ -15,6 +15,7 @@
 - Web URL attack rules (reverse shell, command injection, Log4Shell, base64 command, LFI, SSRF)
 - Container image vulnerability scanning with Trivy (rules 119990-119993, KEV in containers, dashboard panels)
 - Alert when the web server user runs a program (webshell / RCE, rule 119953)
+- Alert on system binaries written outside the package manager (rule 119933, whodata)
 
 ### 🐛 Bug Fixes
 
