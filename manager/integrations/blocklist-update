@@ -85,13 +85,13 @@ def read_nofollow(path):
     """(text, stat) of a regular file, never through a symlink: checked on the open fd, so a
     swap between check and read (lists dir is wazuh-writable) cannot point root elsewhere."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
         sys.exit(f"blocklist-update: cannot open {path} (symlink?): {e}")
     with os.fdopen(fd) as f:
         st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            sys.exit(f"blocklist-update: {path} is not a regular file, refusing")
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # FIFO/device/hardlink planted
+            sys.exit(f"blocklist-update: {path} is not a plain regular file, refusing")
         return f.read(), st
 
 
@@ -109,7 +109,7 @@ def fetch(name, url):
     except Exception as e:  # noqa: BLE001 - any failure -> cache
         print(f"blocklist-update: {name} download failed, using cache: {e}", file=sys.stderr)
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd) as f:
                 return f.read()
         except OSError:
@@ -164,6 +164,12 @@ def selftest():
     except SystemExit:
         pass
     assert read_nofollow(target)[0] == "1.2.3.4:x\n"
+    os.mkfifo(os.path.join(d, "fifo"))  # must refuse, not block
+    try:
+        read_nofollow(os.path.join(d, "fifo"))
+        raise AssertionError("fifo read")
+    except SystemExit:
+        pass
     print("selftest ok")
 
 
