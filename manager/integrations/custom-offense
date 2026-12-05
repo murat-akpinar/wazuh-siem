@@ -8,6 +8,7 @@ Self-test:            custom-offense --selftest
 """
 import json
 import os
+import re
 import socket
 import sqlite3
 import sys
@@ -27,7 +28,10 @@ MAX_IDS = 20           # contributing alert ids kept in the offense event
 WAZUH = "/var/ossec"
 DB = os.environ.get("OFFENSE_DB", f"{WAZUH}/var/offense/offense.db")
 SOCK = f"{WAZUH}/queue/sockets/queue"
-SKIP_GROUPS = {"offense", "kev", "trivy"}  # kev/trivy = daily vulnerability posture, not activity
+SKIP_GROUPS = {"offense", "kev", "trivy", "sca"}  # posture (CVE/CIS scans every few hours), not activity
+# FIM changes written by the package manager (same list as rule 119933): an apt/dnf upgrade
+# touches hundreds of files. ponytail: dnf runs as python3, so a python dropper is missed too
+PKG_WRITER = re.compile(r"^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$")
 JUNK = {"", "-", "127.0.0.1", "::1", "system", "anonymous logon", "local service",
         "network service", "n/a", "null", "unknown"}
 
@@ -93,6 +97,8 @@ def process(alert, db, now):
     rule = alert.get("rule") or {}
     if SKIP_GROUPS & set(rule.get("groups") or []):
         return []  # loop guard (own offenses) + posture alerts that would re-score daily
+    if PKG_WRITER.match(g(alert, "syscheck.audit.process.name") or ""):
+        return []
     tactics = ",".join((rule.get("mitre") or {}).get("tactic") or []) \
         if int(rule.get("level", 0)) >= TACTIC_MIN_LEVEL else ""
     web = int("web" in (rule.get("groups") or []))
@@ -224,6 +230,12 @@ def selftest():
     assert process(own, db, t + 60) == []
     kev = A("119970", 12, srcip="9.9.9.9"); kev["rule"]["groups"] = ["kev"]
     assert process(kev, db, t + 60) == []
+    # package upgrade: FIM by dpkg/dnf does not score, the same change by cp does
+    up = A("550", 7, ["Impact"]); up["syscheck"] = {"audit": {"process": {"name": "/usr/bin/dpkg"}}}
+    assert process(up, db, t + 61) == [] and not db.execute("SELECT 1 FROM ev WHERE rule_id='550'").fetchone()
+    up["syscheck"]["audit"]["process"]["name"] = "/usr/bin/cp"; up["id"] = "cp-550"
+    process(up, db, t + 62)
+    assert db.execute("SELECT 1 FROM ev WHERE rule_id='550'").fetchone()
     # window expiry: old events gone, new lone alert does not fire
     assert process(A("777", 15, srcip="1.2.3.4"), db, t + WINDOW + 100) == []
     # web noise (measured on lab nginx 2026-12-05): fresh agent, many scanner IPs
