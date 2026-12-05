@@ -59,4 +59,26 @@
     </mitre>
   </rule>
 
+  <!-- Lateral movement (integrations/ueba-check): a login whose source IP is another monitored
+       server. Server-to-server logins (backups, ansible) are normal, so this alone is level 5;
+       119919 when the source server raised an offense or a level >= 12 alert in the last 24 h. -->
+  <rule id="119918" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="lateral.source_agent">\S</field>
+    <description>Login from another monitored server: $(lateral.user) on $(lateral.agent) from $(lateral.source_agent) ($(srcip))</description>
+    <mitre>
+      <id>T1021.004</id>
+    </mitre>
+  </rule>
+
+  <rule id="119919" level="13">
+    <if_sid>119918</if_sid>
+    <field name="lateral.pivot">^yes$</field>
+    <description>Lateral movement: $(lateral.user) logged in to $(lateral.agent) from $(lateral.source_agent), which raised in the last 24 h: $(lateral.source_alerts)</description>
+    <mitre>
+      <id>T1021.004</id>
+      <id>T1570</id>
+    </mitre>
+  </rule>
+
 </group>

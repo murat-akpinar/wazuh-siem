@@ -1,0 +1,19 @@
+#!/bin/sh
+# Ransomware decoys (rule 119939): random-content files that nothing legitimate touches, in
+# the directories ransomware walks first. FIM watches them (linux agent.conf); any change,
+# deletion or new file there is an alert. Run as root once per Linux agent, then restart the
+# agent (a FIM directory that does not exist when the agent starts is not watched).
+# /home and /srv decoys are world-writable so ransomware running as a normal user hits them
+# too; the directories are not (it cannot delete or rename them, only rewrite them in place).
+set -eu
+for d in /home /srv /root; do
+  [ -d "$d" ] || continue
+  dir="$d/.wazuh-decoy"
+  mkdir -p "$dir"; chown root:root "$dir"; chmod 755 "$dir"
+  mode=666; [ "$d" = /root ] && mode=600
+  for f in 000-invoices-2026.xlsx accounts-backup.sql zzz-passwords.docx; do
+    [ -f "$dir/$f" ] || head -c 65536 /dev/urandom > "$dir/$f"
+    chmod "$mode" "$dir/$f"
+  done
+done
+echo "decoys in /home /srv /root/.wazuh-decoy; restart the agent: systemctl restart wazuh-agent"

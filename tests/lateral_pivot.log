@@ -1,0 +1,1 @@
+{"srcip":"192.168.1.151","lateral":{"user":"murat","agent":"rocky-lab","source_agent":"ubuntu-lab","pivot":"yes","source_alerts":"Web server user ran /usr/bin/id: possible webshell / RCE"}}

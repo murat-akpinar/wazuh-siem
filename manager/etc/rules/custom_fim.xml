@@ -107,4 +107,25 @@
     </mitre>
   </rule>
 
+  <!-- Ransomware decoys (agent-setup/decoy-files): nothing legitimate writes, deletes or adds
+       files there; ransomware walking /home, /srv, /root rewrites them. -->
+  <rule id="119939" level="13">
+    <if_sid>550,553,554</if_sid>
+    <field name="file" type="pcre2">/\.wazuh-decoy/</field>
+    <description>Ransomware decoy touched by $(process_name) (login user $(audit_name)): $(file)</description>
+    <mitre>
+      <id>T1486</id>
+      <id>T1485</id>
+    </mitre>
+  </rule>
+
+  <!-- The agent's own first look at the decoys (installed before the agent watched them):
+       "added" reported by wazuh-syscheckd itself, not a process. Changes still alert. -->
+  <rule id="119943" level="0">
+    <if_sid>119939</if_sid>
+    <field name="process_name">^/var/ossec/bin/wazuh-syscheckd$</field>
+    <match>' added</match>
+    <description>Ransomware decoy baseline (agent first saw the file)</description>
+  </rule>
+
 </group>

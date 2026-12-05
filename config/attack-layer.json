@@ -8,6 +8,13 @@
  "description": "Techniques covered by the project's own rules; stock Wazuh rules not included",
  "techniques": [
   {
+   "techniqueID": "T1021.004",
+   "score": 2,
+   "comment": "119918, 119919",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
    "techniqueID": "T1027",
    "score": 2,
    "comment": "119950, 119983",
@@ -120,6 +127,20 @@
    "showSubtechniques": true
   },
   {
+   "techniqueID": "T1485",
+   "score": 1,
+   "comment": "119939",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1486",
+   "score": 1,
+   "comment": "119939",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
    "techniqueID": "T1505.003",
    "score": 2,
    "comment": "119953, 119930",
@@ -179,6 +200,13 @@
    "techniqueID": "T1565.001",
    "score": 1,
    "comment": "119932",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1570",
+   "score": 1,
+   "comment": "119919",
    "enabled": true,
    "showSubtechniques": true
   },

@@ -3,7 +3,11 @@
 compared with the same user's logins of the last 30 days: new source IP, first login to this
 host, hour of day never used (+-1 h). An unusual login becomes an event routed to that agent
 (rules 119922-119924; level >= 8 also feeds the offense engine). Users with too little
-history are skipped (no baseline yet). Stdlib only. Run every 10 min by a command wodle.
+history are skipped (no baseline yet).
+Lateral movement: a login whose source IP is another monitored server's own address
+(syscollector network inventory) -> 119918; if that server raised an offense or a level >= 12
+alert in the last 24 h -> 119919 (pivot from a compromised host).
+Stdlib only. Run every 10 min by a command wodle.
 
 Self-test: ueba-check --selftest
 """
@@ -23,6 +27,10 @@ HISTORY_DAYS = 30
 MIN_LOGINS = 5      # history needed before IP/host deviations count
 MIN_LOGINS_HOUR = 20  # hours are sparse; need more history before judging them
 LOOKBACK = timedelta(minutes=30)  # first run / lost state
+# interfaces whose addresses repeat on many hosts (container bridges) or are not reachable
+BRIDGE_IF = ("lo", "docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "podman", "kube")
+# posture alerts (CVE/CIS scans, our own health check) do not make a host "compromised"
+NOT_ACTIVITY = ["kev", "trivy", "sca", "siem_health", "vulnerability-detector", "ueba"]
 LOGINS = {"bool": {"filter": [{"term": {"rule.groups": "authentication_success"}},
                               {"exists": {"field": "data.srcip"}},
                               {"exists": {"field": "data.dstuser"}}]}}  # same key as the history
@@ -81,6 +89,43 @@ def send(ev):
     s.close()
 
 
+def server_ips(hits):
+    """ip -> (agent id, agent name) for every monitored server's own addresses."""
+    ips = {}
+    for h in hits:
+        src = h["_source"]
+        ip = src.get("network", {}).get("ip") or ""
+        if (not ip or ip.startswith(("127.", "fe80:", "::1"))
+                or src.get("interface", {}).get("name", "").startswith(BRIDGE_IF)):
+            continue
+        ips[ip] = (src["agent"]["id"], src["agent"]["name"])
+    return ips
+
+
+def lateral(new, ips, hot):
+    """Event when login `new` comes from another monitored server; hot = {agent name: why}."""
+    user, aid, agent, ip, _ = new
+    src = ips.get(ip)
+    if not src or src[0] == aid:
+        return None
+    return {"_agent": {"id": aid, "name": agent}, "srcip": ip, "lateral": {
+        "user": user, "agent": agent, "source_agent": src[1],
+        "pivot": "yes" if src[1] in hot else "no", "source_alerts": hot.get(src[1], "")[:300]}}
+
+
+def hot_agents(names):
+    """Of `names`, the agents with an offense or a level >= 12 alert in the last 24 h."""
+    r = indexer("/wazuh-alerts-*/_search", {"size": 0, "query": {"bool": {
+        "filter": [{"terms": {"agent.name": names}}, {"range": {"timestamp": {"gte": "now-24h"}}},
+                   {"bool": {"should": [{"range": {"rule.level": {"gte": 12}}},
+                                        {"term": {"rule.groups": "offense"}}]}}],
+        "must_not": [{"terms": {"rule.groups": NOT_ACTIVITY}}]}},
+        "aggs": {"a": {"terms": {"field": "agent.name", "size": len(names)},
+                       "aggs": {"r": {"terms": {"field": "rule.description", "size": 3}}}}}})
+    return {b["key"]: "; ".join(x["key"] for x in b["r"]["buckets"])
+            for b in r["aggregations"]["a"]["buckets"]}
+
+
 def selftest():
     t = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
     hist = [("murat", "001", "web01", "10.0.0.5", t + timedelta(days=i, minutes=i)) for i in range(25)]
@@ -97,6 +142,18 @@ def selftest():
            "data": {"dstuser": "murat", "srcip": "192.168.1.111"}}
     assert login(src) == ("murat", "002", "rocky-lab", "192.168.1.111",
                           datetime(2026, 12, 5, 17, 20, 1, tzinfo=timezone.utc))
+    inv = [{"_source": {"agent": {"id": a, "name": n}, "interface": {"name": i}, "network": {"ip": ip}}}
+           for a, n, i, ip in [("001", "web01", "ens33", "10.0.0.5"), ("001", "web01", "docker0", "172.17.0.1"),
+                               ("002", "db01", "eth0", "10.0.0.6"), ("002", "db01", "eth0", "fe80::1")]]
+    ips = server_ips(inv)
+    assert ips == {"10.0.0.5": ("001", "web01"), "10.0.0.6": ("002", "db01")}, ips
+    ev = lateral(("murat", "002", "db01", "10.0.0.5", t), ips, {"web01": "Web server user ran /bin/sh"})
+    assert ev["_agent"]["id"] == "002" and ev["lateral"]["source_agent"] == "web01", ev
+    assert ev["lateral"]["pivot"] == "yes", ev
+    assert lateral(("murat", "002", "db01", "10.0.0.5", t), ips, {})["lateral"]["pivot"] == "no"
+    assert lateral(("murat", "002", "db01", "10.0.0.6", t), ips, {}) is None   # own address
+    assert lateral(("murat", "002", "db01", "203.0.113.9", t), ips, {}) is None  # not ours
+    assert lateral(("murat", "002", "db01", "172.17.0.1", t), ips, {}) is None   # bridge
     print("ueba-check selftest ok")
 
 
@@ -127,6 +184,21 @@ def main():
     for h in old["hits"]["hits"]:
         rec = login(h["_source"])
         history.setdefault(rec[0], []).append(rec)
+    inv = indexer("/wazuh-states-inventory-networks-*/_search", {
+        "size": 10000, "_source": ["agent", "interface.name", "network.ip"],
+        "query": {"match_all": {}}})
+    ips = server_ips(inv["hits"]["hits"])
+    lat = {}   # one event per (source ip, agent, user) per run
+    for e in (lateral(rec, ips, {}) for rec in logins):
+        if e:
+            lat.setdefault((e["srcip"], e["_agent"]["id"], e["lateral"]["user"]), e)
+    lat = list(lat.values())
+    if lat:
+        hot = hot_agents(sorted({e["lateral"]["source_agent"] for e in lat}))
+        for e in lat:
+            src = e["lateral"]["source_agent"]
+            e["lateral"].update(pivot="yes" if src in hot else "no", source_alerts=hot.get(src, "")[:300])
+            send(e)
     n = 0
     for rec in logins:
         past = history.setdefault(rec[0], [])
@@ -137,7 +209,7 @@ def main():
         past.append(rec)  # a burst of logins from a new IP alerts once, not per login
     with open(STATE, "w") as f:
         f.write(hits[-1]["_source"]["timestamp"])
-    print(f"ueba-check: {len(logins)} logins, {n} unusual")
+    print(f"ueba-check: {len(logins)} logins, {n} unusual, {len(lat)} from our own servers")
 
 
 if __name__ == "__main__":

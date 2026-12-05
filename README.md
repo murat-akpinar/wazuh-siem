@@ -64,6 +64,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
 | 119914 | Successful login from an IP that attacked any server in the last 30 days (web attack, scan, failed logins); `integrations/slow-correlation`, hourly |
 | 119915 / 119916 / 119917 | SIEM self-check, `integrations/siem-health` hourly: canary (3) must reach `wazuh-alerts-*` by the next run; any failed check (12): canary missing, offense DB corrupt, anomaly results without 119920/119921 alerts; 119917 (12, routed to the agent): auditd silent for 1 h while the agent still sends other logs |
+| 119918 / 119919 | Lateral movement (`integrations/ueba-check`): login whose source IP is another monitored server's own address (syscollector network inventory, container bridges ignored) (5); the source server raised an offense or a level ≥ 12 alert in the last 24 h (13, pivot from a compromised host) |
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119922 / 119923 / 119924 | Unusual remote login vs. the user's last 30 days (`integrations/ueba-check`): new host or hour (5) / new source IP (8, feeds offense) / new IP plus another deviation (10) |
 | 119930 | Script file added to a web directory (webshell) |
@@ -75,6 +76,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119936 | `/etc/passwd`, `shadow`, `group`, `gshadow` written directly, not by an account tool (`useradd`, `passwd`...) or the package manager (12) |
 | 119937 | Cron (`/etc/cron*`, `/var/spool/cron`) or systemd unit in `/etc/systemd/system` written, not by the package manager (10) |
 | 119938 | PAM (`/etc/pam.d`) or login shell config (`profile`, `profile.d`, `bashrc`, `environment`) changed (10) |
+| 119939 | Ransomware decoy (`agent-setup/decoy-files`, `/home`, `/srv`, `/root/.wazuh-decoy`) changed, deleted or added (13); 119943 (0) hides the agent's own first look at them |
 | 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
 | 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
@@ -130,6 +132,10 @@ Quarantine active response on Linux agents (119940 → `/var/ossec/quarantine`):
 ```sh
 sudo install -o root -g wazuh -m 750 agent-setup/quarantine /var/ossec/active-response/bin/
 ```
+Ransomware decoys on Linux agents (119939; then restart the agent so FIM watches the new directories):
+```sh
+sudo sh agent-setup/decoy-files && sudo systemctl restart wazuh-agent
+```
 RHEL/Rocky 9 also needs `sudo dnf install audispd-plugins` for FIM whodata (who changed a file); without it the agent logs "Who-data engine could not start" and falls back to real-time with no user/process.
 Container image scanning on Docker hosts (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
 ```sh
@@ -148,7 +154,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 ```
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
-agent-setup/      → files to install on agents (auditd rules, trivy-scan, quarantine)
+agent-setup/      → files to install on agents (auditd rules, trivy-scan, quarantine, decoy-files)
 scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup), backup.sh, backup-pull.sh (off-host copy), attack-layer.py (ATT&CK Navigator layer of our rules → config/attack-layer.json)
 tests/            → sample logs + expected rule IDs
 ```
