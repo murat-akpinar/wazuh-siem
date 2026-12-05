@@ -1,0 +1,17 @@
+<!-- CISA KEV hits sent by integrations/kev-check (daily command wodle). ID 119970-119979. -->
+<group name="local,vulnerability-detector,kev,">
+
+  <!-- CVE on this agent is in CISA's Known Exploited Vulnerabilities catalog -->
+  <rule id="119970" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="kev.cve">^CVE-</field>
+    <description>Actively exploited $(kev.cve) (CISA KEV) affects $(kev.packages)</description>
+  </rule>
+
+  <rule id="119971" level="13">
+    <if_sid>119970</if_sid>
+    <field name="kev.ransomware">^Known$</field>
+    <description>Actively exploited $(kev.cve) (CISA KEV, used by ransomware) affects $(kev.packages)</description>
+  </rule>
+
+</group>

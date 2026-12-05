@@ -1,0 +1,114 @@
+#!/var/ossec/framework/python/bin/python3
+"""CISA KEV x Wazuh vulnerability inventory. Wazuh 4.14 writes the first full scan only to
+wazuh-states-vulnerabilities-* (no alert), so this queries that index for CVEs in the KEV
+catalog and sends one event per (agent, CVE) into analysisd, routed to the agent
+(rules 119970-119979). Stdlib only. Run daily by a command wodle (ossec.conf).
+
+Self-test: kev-check --selftest
+"""
+import base64
+import json
+import os
+import socket
+import ssl
+import sys
+import time
+import urllib.request
+
+KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+CACHE = "/var/ossec/var/kev.json"
+MAX_AGE = 20 * 3600    # re-download at most once per daily run
+SOCK = "/var/ossec/queue/sockets/queue"
+SYSTEM_CA = "/etc/pki/tls/certs/ca-bundle.crt"  # embedded python has no CA path of its own
+
+
+def kev_catalog():
+    """{cve: kev entry}. Falls back to the cached copy when CISA is unreachable."""
+    fresh = os.path.exists(CACHE) and time.time() - os.path.getmtime(CACHE) < MAX_AGE
+    if not fresh:
+        try:
+            with urllib.request.urlopen(
+                    KEV_URL, timeout=60, context=ssl.create_default_context(cafile=SYSTEM_CA)) as r:
+                data = r.read()
+            json.loads(data)  # don't overwrite a good cache with garbage
+            with open(CACHE + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(CACHE + ".tmp", CACHE)
+        except Exception as e:  # noqa: BLE001 - any failure → stale cache
+            print(f"kev-check: download failed, using cache: {e}", file=sys.stderr)
+    with open(CACHE) as f:
+        return {v["cveID"]: v for v in json.load(f)["vulnerabilities"]}
+
+
+def query_inventory(cves):
+    url = os.environ["INDEXER_URL"].strip("\"'") + "/wazuh-states-vulnerabilities-*/_search"
+    body = {"size": 0, "query": {"terms": {"vulnerability.id": sorted(cves)}},
+            "aggs": {"a": {"multi_terms": {"size": 10000, "terms": [
+                {"field": "agent.id"}, {"field": "agent.name"}, {"field": "vulnerability.id"}]},
+                "aggs": {"pkg": {"terms": {"field": "package.name", "size": 50}},
+                         "sev": {"terms": {"field": "vulnerability.severity", "size": 1}}}}}}
+    auth = base64.b64encode(
+        f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
+    ctx = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return json.load(r)["aggregations"]["a"]["buckets"]
+
+
+def events(kev, buckets):
+    for b in buckets:
+        agent_id, agent_name, cve = b["key"]
+        k = kev.get(cve, {})
+        sev = b["sev"]["buckets"]
+        yield {"_agent": {"id": agent_id, "name": agent_name}, "kev": {
+            "cve": cve,
+            "packages": ", ".join(p["key"] for p in b["pkg"]["buckets"]),
+            "severity": sev[0]["key"] if sev else "-",
+            "name": k.get("vulnerabilityName", ""),
+            "ransomware": k.get("knownRansomwareCampaignUse", ""),
+            "date_added": k.get("dateAdded", ""),
+            "due_date": k.get("dueDate", ""),
+        }}
+
+
+def send(event):
+    agent = event.pop("_agent")
+    # same routing as custom-offense / virustotal.py: the alert shows on the agent's page
+    loc = f"[{agent['id']}] ({agent['name']}) any".replace("|", "||").replace(":", "|:")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(f"1:{loc}->kev-check:{json.dumps(event)}".encode())
+    s.close()
+
+
+def selftest():
+    kev = {"CVE-1": {"vulnerabilityName": "X RCE", "knownRansomwareCampaignUse": "Known",
+                     "dateAdded": "2026-01-01", "dueDate": "2026-01-22"}}
+    buckets = [{"key": ["001", "web01", "CVE-1"],
+                "pkg": {"buckets": [{"key": "linux-image-a"}, {"key": "linux-image-b"}]},
+                "sev": {"buckets": [{"key": "High"}]}}]
+    (e,) = events(kev, buckets)
+    assert e["_agent"] == {"id": "001", "name": "web01"}, e
+    assert e["kev"]["packages"] == "linux-image-a, linux-image-b", e
+    assert e["kev"]["ransomware"] == "Known" and e["kev"]["severity"] == "High", e
+    (e,) = events({}, [{"key": ["002", "db", "CVE-2"], "pkg": {"buckets": []},
+                        "sev": {"buckets": []}}])
+    assert e["kev"]["severity"] == "-" and e["kev"]["name"] == "", e
+    print("kev-check selftest ok")
+
+
+def main():
+    kev = kev_catalog()
+    n = 0
+    # ponytail: re-alerts every (agent, CVE) on each daily run; add a "seen" store if the
+    # list grows past what a daily reminder should carry
+    for ev in events(kev, query_inventory(kev)):
+        send(ev)
+        n += 1
+    print(f"kev-check: {len(kev)} KEV CVEs, {n} agent/CVE hits sent")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

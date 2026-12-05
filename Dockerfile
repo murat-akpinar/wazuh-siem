@@ -10,6 +10,7 @@ COPY --chmod=755 docker/0z-project-perms /etc/cont-init.d/0z-project-perms
 # Validation stage (not part of the final image): offense self-test + ossec.conf/rule/decoder syntax
 FROM base AS check
 RUN /wazuh-config-mount/integrations/custom-offense --selftest && \
+    /wazuh-config-mount/integrations/kev-check --selftest && \
     T=/var/ossec/data_tmp && \
     cp -a $T/permanent/var/ossec/etc/. $T/exclusion/var/ossec/etc/. /var/ossec/etc/ && \
     cp -r /wazuh-config-mount/* /var/ossec/ && chown -R wazuh:wazuh /var/ossec/etc/lists && \
