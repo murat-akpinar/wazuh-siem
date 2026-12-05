@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Generates config/dashboards/*.ndjson (one file per dashboard). Edit here, then run
+    python3 scripts/dashboards.py
+and commit both. scripts/setup.sh imports the files object by object, so every object a
+dashboard references comes earlier in the same file. Stdlib only.
+"""
+import json
+import os
+
+ALERTS, VULNS, ARCHIVES = "wazuh-alerts-*", "wazuh-states-vulnerabilities-*", "wazuh-archives-*"
+REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "dashboards")
+# Created only when missing (normally the Wazuh dashboard plugin creates the first two).
+PATTERNS = {ALERTS: {"title": ALERTS, "timeFieldName": "timestamp"},
+            VULNS: {"title": VULNS},  # state index, no time field: always the current inventory
+            ARCHIVES: {"title": ARCHIVES, "timeFieldName": "timestamp"}}
+
+
+def src(q):
+    return {"searchSourceJSON": json.dumps({"query": {"query": q, "language": "kuery"},
+                                            "filter": [], "indexRefName": REF})}
+
+
+def ref(idx):
+    return [{"name": REF, "type": "index-pattern", "id": idx}]
+
+
+def search(oid, title, q, cols, idx=ALERTS, sort=("timestamp", "desc")):
+    return {"type": "search", "id": oid, "references": ref(idx), "attributes": {
+        "title": title, "columns": cols, "sort": [list(sort)], "kibanaSavedObjectMeta": src(q)}}
+
+
+def vis(oid, title, typ, params, aggs, q="", idx=ALERTS):
+    return {"type": "visualization", "id": oid, "references": ref(idx), "attributes": {
+        "title": title, "uiStateJSON": "{}", "description": "", "kibanaSavedObjectMeta": src(q),
+        "visState": json.dumps({"title": title, "type": typ, "params": params, "aggs": aggs})}}
+
+
+COUNT = {"id": "1", "enabled": True, "type": "count", "schema": "metric", "params": {}}
+
+
+def terms(i, field, size, schema="bucket"):
+    return {"id": i, "enabled": True, "type": "terms", "schema": schema,
+            "params": {"field": field, "size": size, "order": "desc", "orderBy": "1",
+                       "missingBucket": False, "otherBucket": False}}
+
+
+def table(oid, title, fields, q="", idx=ALERTS, sizes=None):
+    sizes = sizes or [20] + [1] * (len(fields) - 1)
+    return vis(oid, title, "table", {"perPage": 10, "showPartialRows": False,
+                                     "showMetricsAtAllLevels": False, "showTotal": False},
+               [COUNT] + [terms(str(n + 2), f, s) for n, (f, s) in enumerate(zip(fields, sizes))],
+               q, idx)
+
+
+def pie(oid, title, field, q="", idx=ALERTS, size=12):
+    return vis(oid, title, "pie", {"type": "pie", "addTooltip": True, "addLegend": True,
+                                   "legendPosition": "right", "isDonut": True,
+                                   "labels": {"show": False, "values": True, "last_level": True,
+                                              "truncate": 100}},
+               [COUNT, terms("2", field, size, "segment")], q, idx)
+
+
+def dashboard(oid, title, rows, objs, patterns, time_from="now-24h", refresh=False):
+    """rows: list of rows, each a list of (object, width); heights per object type."""
+    panels, refs, y = [], [], 0
+    for row in rows:
+        x, h = 0, max(15 if o["type"] == "search" else 13 for o, _ in row)
+        for o, w in row:
+            n = str(len(panels))
+            panels.append({"panelIndex": n, "gridData": {"x": x, "y": y, "w": w, "h": h, "i": n},
+                           "version": "2.19.6", "panelRefName": f"panel_{n}", "embeddableConfig": {}})
+            refs.append({"name": f"panel_{n}", "type": o["type"], "id": o["id"]})
+            x += w
+        y += h
+    attrs = {"title": title, "description": "", "panelsJSON": json.dumps(panels),
+             "optionsJSON": json.dumps({"useMargins": True, "hidePanelTitles": False}),
+             "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps(
+                 {"query": {"query": "", "language": "kuery"}, "filter": []})}}
+    attrs.update({"timeRestore": True, "timeFrom": time_from, "timeTo": "now",
+                  "refreshInterval": {"pause": not refresh, "value": 30000}})
+    head = [{"type": "index-pattern", "id": p, "attributes": PATTERNS[p]} for p in patterns]
+    return head + objs + [{"type": "dashboard", "id": oid, "references": refs, "attributes": attrs}]
+
+
+def build():
+    out = {}
+
+    # --- SOC Overview: what needs a look now
+    live = search("soc-live", "SOC Live", "rule.level >= 12 or rule.groups:offense",
+                  ["agent.name", "rule.id", "rule.level", "rule.description"])
+    off = search("soc-offenses", "SOC Offenses", "rule.groups:offense",
+                 ["data.offense.severity", "data.offense.entity", "data.offense.score",
+                  "data.offense.tactics", "data.offense.agents"])
+    kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971)",
+                 ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.ransomware",
+                  "data.kev.due_date"])
+    lv = pie("soc-levels", "SOC Alert levels", "rule.level", size=16)
+    ag = table("soc-top-agents", "SOC Top agents", ["agent.name"], sizes=[10])
+    pr = table("soc-project-rules", "SOC Project rules (1199xx)", ["rule.id", "rule.description"],
+               "rule.id:1199*", sizes=[30, 1])
+    out["soc"] = dashboard("soc-overview", "SOC Overview",
+                           [[(live, 48)], [(off, 48)], [(lv, 16), (ag, 16), (pr, 16)], [(kev, 48)]],
+                           [live, off, kev, lv, ag, pr], [ALERTS, ARCHIVES], refresh=True)
+
+    # --- MITRE ATT&CK: which attack stages are seen, on which agent
+    q = "rule.mitre.id:*"
+    t1 = pie("mitre-tactics", "MITRE Tactics", "rule.mitre.tactic", q)
+    t2 = table("mitre-techniques", "MITRE Techniques", ["rule.mitre.id", "rule.mitre.technique"], q,
+               sizes=[30, 1])
+    t3 = table("mitre-agent-tactics", "MITRE Tactics per agent", ["agent.name", "rule.mitre.tactic"],
+               q, sizes=[10, 15])
+    t4 = search("mitre-events", "MITRE Events", q,
+                ["agent.name", "rule.mitre.tactic", "rule.mitre.id", "rule.level", "rule.description"])
+    out["mitre"] = dashboard("mitre-overview", "MITRE ATT&CK",
+                             [[(t1, 16), (t2, 16), (t3, 16)], [(t4, 48)]], [t1, t2, t3, t4], [ALERTS])
+
+    # --- Authentication: brute force, spraying, who logs in from where
+    fail, ok = "rule.groups:authentication_failed", "rule.groups:authentication_success"
+    a1 = table("auth-failed-srcip", "Auth Failed logins by source IP", ["data.srcip", "agent.name"],
+               fail, sizes=[20, 5])
+    a2 = table("auth-failed-user", "Auth Failed logins by user", ["data.dstuser", "agent.name"], fail,
+               sizes=[20, 5])
+    a3 = table("auth-success", "Auth Successful logins (user, source IP)",
+               ["data.dstuser", "data.srcip", "agent.name"], ok, sizes=[20, 10, 5])
+    a4 = search("auth-events", "Auth Events", f"{fail} or {ok}",
+                ["agent.name", "data.srcip", "data.dstuser", "rule.description"])
+    out["authentication"] = dashboard("auth-overview", "Authentication",
+                                      [[(a1, 16), (a2, 16), (a3, 16)], [(a4, 48)]],
+                                      [a1, a2, a3, a4], [ALERTS])
+
+    # --- Commands: what ran (only unsilenced commands are alerts; all are in archives)
+    q = "rule.groups:audit_command"
+    c1 = table("cmd-programs", "Commands Programs per agent", ["agent.name", "data.audit.exe"], q,
+               sizes=[10, 20])
+    c2 = table("cmd-users", "Commands by user (auid / uid)",
+               ["data.audit.auid", "data.audit.uid", "agent.name"], q, sizes=[10, 10, 5])
+    c3 = search("cmd-events", "Commands Events", q,
+                ["agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
+                 "data.audit.execve.a3", "data.audit.auid", "data.audit.cwd"])
+    c4 = search("cmd-base64", "Commands base64 (119950)", "rule.id:119950",
+                ["agent.name", "data.audit.execve.a1", "data.audit.execve.a2", "data.audit.cwd"])
+    out["commands"] = dashboard("cmd-overview", "Commands (auditd)",
+                                [[(c1, 24), (c2, 24)], [(c3, 48)], [(c4, 48)]],
+                                [c1, c2, c3, c4], [ALERTS])
+
+    # --- File integrity
+    q = "rule.groups:syscheck"
+    f1 = pie("fim-events", "FIM Event types", "syscheck.event", q)
+    f2 = table("fim-paths", "FIM Changed paths", ["syscheck.path", "agent.name"], q, sizes=[30, 5])
+    f3 = search("fim-list", "FIM Events", q,
+                ["agent.name", "syscheck.event", "syscheck.path", "syscheck.sha256_after",
+                 "rule.description"])
+    out["fim"] = dashboard("fim-overview", "File integrity (FIM)",
+                           [[(f1, 16), (f2, 32)], [(f3, 48)]], [f1, f2, f3], [ALERTS])
+
+    # --- SCA / CIS hardening
+    q = "rule.groups:sca and data.sca.check.result:*"
+    s1 = pie("sca-results", "SCA Check results", "data.sca.check.result", q)
+    s2 = table("sca-policy", "SCA Results per policy", ["data.sca.policy", "data.sca.check.result"],
+               q, sizes=[10, 3])
+    s3 = table("sca-failed", "SCA Failed checks", ["data.sca.check.title", "agent.name"],
+               "rule.groups:sca and data.sca.check.result:failed", sizes=[50, 5])
+    out["sca"] = dashboard("sca-overview", "SCA (CIS hardening)",
+                           [[(s1, 16), (s2, 32)], [(s3, 48)]], [s1, s2, s3], [ALERTS])
+
+    # --- Vulnerabilities: inventory has no time field (always current); KEV alerts: last 7 days
+    v1 = pie("vuln-severity", "Vulns Severity", "vulnerability.severity", idx=VULNS)
+    v2 = table("vuln-agents", "Vulns per agent", ["agent.name", "vulnerability.severity"], idx=VULNS,
+               sizes=[20, 5])
+    v3 = table("vuln-packages", "Vulns Top packages", ["package.name", "agent.name"], idx=VULNS,
+               sizes=[20, 5])
+    v4 = search("vuln-critical", "Vulns Critical / High",
+                "vulnerability.severity:(Critical or High)",
+                ["agent.name", "vulnerability.id", "vulnerability.severity",
+                 "vulnerability.score.base", "package.name", "package.version"],
+                idx=VULNS, sort=("vulnerability.score.base", "desc"))
+    v5 = search("vuln-kev", "Vulns KEV (actively exploited)", "rule.id:(119970 or 119971)",
+                ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.due_date"])
+    out["vulnerabilities"] = dashboard(
+        "vuln-overview", "Vulnerabilities",
+        [[(v1, 16), (v2, 16), (v3, 16)], [(v5, 48)], [(v4, 48)]],
+        [v1, v2, v3, v4, v5], [ALERTS, VULNS], time_from="now-7d")
+    return out
+
+
+if __name__ == "__main__":
+    for name, objs in build().items():
+        with open(os.path.join(OUT, f"{name}.ndjson"), "w") as f:
+            f.write("".join(json.dumps(o, ensure_ascii=False) + "\n" for o in objs))
+        print(f"config/dashboards/{name}.ndjson: {len(objs)} objects")

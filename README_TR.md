@@ -107,7 +107,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
-scripts/          → test.sh (kural regresyonu), setup.sh (saklama + panolar, wazuh.setup çalıştırır)
+scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır)
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
 
@@ -140,7 +140,19 @@ sudo firewall-cmd --reload
 ## Panolar, anomali detektörleri ve alerting
 Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/setup.sh`). Var olan nesnelerin üzerine yazılmaz, UI'da yapılan değişiklikler korunur. Birini yeniden yüklemek için UI'dan silip `docker compose up -d` çalıştırın.
 
-**Pano `SOC Overview`** (`config/dashboards/soc.ndjson`, son 24 saat, 30 sn'de bir yenilenir):
+**Panolar** (Dashboard → Dashboards). `scripts/dashboards.py` üretir, çıktısı `config/dashboards/*.ndjson`. Değiştirmek için betiği düzenleyin, `python3 scripts/dashboards.py` çalıştırın, ikisini de commit edin, sonra UI'dan eski nesneyi silin (var olan nesnelerin üzerine yazılmaz).
+
+| Pano | Zaman aralığı | İçerik |
+|---|---|---|
+| `SOC Overview` | 24 saat, 30 sn'de bir yenilenir | Başlangıç noktası: aşağıdaki tablo |
+| `MITRE ATT&CK` | 24 saat | Taktikler, teknikler, ajan başına taktikler, MITRE etiketli olaylar |
+| `Authentication` | 24 saat | Kaynak IP'ye ve kullanıcıya göre başarısız girişler, başarılı girişler (kullanıcı + kaynak IP), giriş olayları |
+| `Commands (auditd)` | 24 saat | Ajan başına programlar, kullanıcıya göre komutlar (auid/uid), komut satırları, base64 (119950). Sadece susturulmamış komutlar; gerisi `wazuh-archives-*`'te |
+| `File integrity (FIM)` | 24 saat | Olay türleri, değişen yollar, hash'li olaylar |
+| `SCA (CIS hardening)` | 24 saat | Geçti/kaldı oranı, CIS politikası başına sonuçlar, ajan başına başarısız kontroller |
+| `Vulnerabilities` | 7 gün (KEV) | Önem derecesi, ajan başına CVE, en çok etkilenen paketler, KEV CVE'leri, CVSS'e göre Critical/High listesi. Envanterde zaman alanı yok, her zaman güncel durumu gösterir |
+
+**`SOC Overview` içeriği:**
 
 | Nesne | Tür | Ne gösterir |
 |---|---|---|
