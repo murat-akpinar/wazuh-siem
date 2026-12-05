@@ -2,7 +2,7 @@
 # Off-host copy of scripts/backup.sh output, run as root on ANOTHER machine (pull, so a
 # compromised manager host cannot delete or overwrite these copies). Each run makes a dated
 # copy; unchanged files are hard links to the previous one, so 14 copies cost little space.
-#   sh backup-pull.sh murat@192.168.1.151 [/var/backups/wazuh-remote]
+#   sh backup-pull.sh murat@192.168.1.130 [/var/backups/wazuh-remote]
 # One-time setup:
 #   backup host: ssh-keygen -t ed25519 -N '' -C wazuh-backup-pull -f /root/.ssh/wazuh-backup
 #                ssh-keyscan <manager> >> /root/.ssh/known_hosts
