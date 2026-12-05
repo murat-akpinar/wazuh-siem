@@ -1,0 +1,1 @@
+{"srcip":"203.0.113.9","slow":{"user":"murat","agent":"db01","login":"2026-12-05T10:00:00.000Z","first_attack":"2026-11-10T00:00:00.000Z","last_attack":"2026-11-20T00:00:00.000Z","attack_alerts":"3","attack_days":"2","targets":"web01","attacks":"SQL injection attempt."}}

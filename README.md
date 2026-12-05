@@ -62,6 +62,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119911 | Successful login from a blocklisted IP (`lists/blocklist-ip`) |
 | 119912 | Web request from a blocklisted IP. `lists/blocklist-ip` is refreshed every 6 h by `integrations/blocklist-update` (blocklist.de attackers, Spamhaus DROP, abuse.ch Feodo C2; ~35k keys) with a ruleset reload, no restart. Add your own lines as `ip:any-note` (or `a.b.c.:note` for a /24); lines whose value starts with `feed:` are replaced on every run |
 | 119913 | Successful login after a successful web attack (31106) from the same IP, 10 min |
+| 119914 | Successful login from an IP that attacked any server in the last 30 days (web attack, scan, failed logins); `integrations/slow-correlation`, hourly |
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119922 / 119923 / 119924 | Unusual remote login vs. the user's last 30 days (`integrations/ueba-check`): new host or hour (5) / new source IP (8, feeds offense) / new IP plus another deviation (10) |
 | 119930 | Script file added to a web directory (webshell) |

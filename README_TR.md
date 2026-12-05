@@ -62,6 +62,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119911 | Kara listedeki IP'den başarılı giriş (`lists/blocklist-ip`) |
 | 119912 | Kara listedeki IP'den web isteği |
 | 119913 | Aynı IP'den başarılı web saldırısından (31106) sonra 10 dk içinde başarılı giriş |
+| 119914 | Son 30 günde herhangi bir sunucuya saldırmış (web saldırısı, tarama, başarısız giriş) IP'den başarılı giriş; `integrations/slow-correlation`, saatlik |
 | 119920 / 119921 | Sunucuda anomali (detektör puanı > 0,7 / ≥ 0,9), `integrations/anomaly-check`'ten |
 | 119922 / 119923 / 119924 | Kullanıcının son 30 gününe göre olağandışı uzak giriş (`integrations/ueba-check`): yeni host ya da saat (5) / yeni kaynak IP (8, offense'a girer) / yeni IP + başka bir sapma (10) |
 | 119930 | Web dizinine script dosyası eklendi (webshell) |

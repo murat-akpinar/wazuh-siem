@@ -1,0 +1,123 @@
+#!/var/ossec/framework/python/bin/python3
+"""Long-window correlation (rule 119914): a successful remote login from an IP that attacked
+any of our servers in the last 30 days (web attack, scan, failed logins). Rule 119913 does
+this within 10 minutes; analysisd keeps no state for weeks, so this asks the indexer.
+Routed to the agent that was logged into. Stdlib only. Run hourly by a command wodle.
+
+Self-test: slow-correlation --selftest
+"""
+import base64
+import json
+import os
+import socket
+import ssl
+import sys
+import urllib.request
+
+SOCK = "/var/ossec/queue/sockets/queue"
+STATE = "/var/ossec/var/slow-correlation.last"   # timestamp of the last login checked
+DAYS = 30
+LOOKBACK_MIN = 70   # first run / lost state (hourly wodle + margin)
+ATTACK_GROUPS = ["attack", "web_scan", "recon", "authentication_failed", "authentication_failures"]
+
+
+def indexer(path, body):
+    url = os.environ["INDEXER_URL"].strip("\"'") + path
+    auth = base64.b64encode(
+        f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
+    ctx = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return json.load(r)
+
+
+def matches(logins, attacks):
+    """logins: alert _sources; attacks: {ip: agg bucket}. One event per (ip, agent, user),
+    only when the IP attacked before that login."""
+    seen = set()
+    for src in logins:
+        ip, user = src["data"]["srcip"], src["data"].get("dstuser", "?")
+        a = attacks.get(ip)
+        key = (ip, src["agent"]["id"], user)
+        if not a or key in seen or a["first"]["value_as_string"][:23] >= src["timestamp"][:23]:  # both UTC ISO
+            continue
+        seen.add(key)
+        yield {"_agent": src["agent"], "srcip": ip, "slow": {
+            "user": user, "agent": src["agent"]["name"], "login": src["timestamp"],
+            "first_attack": a["first"]["value_as_string"], "last_attack": a["last"]["value_as_string"],
+            "attack_alerts": str(a["doc_count"]), "attack_days": str(a["days"]["value"]),
+            "targets": ", ".join(b["key"] for b in a["agents"]["buckets"]),
+            "attacks": "; ".join(b["key"] for b in a["rules"]["buckets"])[:400]}}
+
+
+def send(ev):
+    agent = ev.pop("_agent")
+    loc = f"[{agent['id']}] ({agent['name']}) any".replace("|", "||").replace(":", "|:")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect(SOCK)
+    s.send(f"1:{loc}->slow-correlation:{json.dumps(ev)}".encode())
+    s.close()
+
+
+def selftest():
+    def bucket(first, n=3):
+        return {"doc_count": n, "first": {"value_as_string": first},
+                "last": {"value_as_string": "2026-11-20T00:00:00.000Z"}, "days": {"value": 2},
+                "agents": {"buckets": [{"key": "web01"}]},
+                "rules": {"buckets": [{"key": "SQL injection attempt."}, {"key": "sshd: brute force"}]}}
+    login = {"timestamp": "2026-12-05T10:00:00.000Z", "agent": {"id": "002", "name": "db01"},
+             "data": {"srcip": "203.0.113.9", "dstuser": "murat"}}
+    later = dict(login, timestamp="2026-12-05T10:05:00.000Z")
+    attacks = {"203.0.113.9": bucket("2026-11-10T00:00:00.000Z")}
+    evs = list(matches([login, later], attacks))
+    assert len(evs) == 1, evs  # same ip/agent/user in one run -> one event
+    e = evs[0]
+    assert e["_agent"]["id"] == "002" and e["srcip"] == "203.0.113.9", e
+    assert e["slow"]["targets"] == "web01" and e["slow"]["attack_days"] == "2", e
+    assert e["slow"]["attacks"] == "SQL injection attempt.; sshd: brute force", e
+    # attack only after the login, or another IP: nothing
+    assert not list(matches([login], {"203.0.113.9": bucket("2026-12-05T11:00:00.000Z")}))
+    assert not list(matches([login], {"198.51.100.1": bucket("2026-11-10T00:00:00.000Z")}))
+    print("slow-correlation selftest ok")
+
+
+def main():
+    since = None
+    if os.path.exists(STATE):
+        with open(STATE) as f:
+            since = f.read().strip() or None
+    rng = {"gt": since} if since else {"gte": f"now-{LOOKBACK_MIN}m"}
+    res = indexer("/wazuh-alerts-*/_search", {
+        "size": 2000, "sort": [{"timestamp": "asc"}], "_source": ["timestamp", "agent", "data"],
+        "query": {"bool": {"filter": [{"term": {"rule.groups": "authentication_success"}},
+                                      {"exists": {"field": "data.srcip"}},
+                                      {"range": {"timestamp": rng}}]}}})
+    logins = [h["_source"] for h in res["hits"]["hits"]]
+    if not logins:
+        print("slow-correlation: 0 logins")
+        return
+    ips = sorted({l["data"]["srcip"] for l in logins})
+    agg = indexer("/wazuh-alerts-*/_search", {
+        "size": 0,
+        "query": {"bool": {"filter": [{"terms": {"rule.groups": ATTACK_GROUPS}},
+                                      {"terms": {"data.srcip": ips}},
+                                      {"range": {"timestamp": {"gte": f"now-{DAYS}d"}}}]}},
+        "aggs": {"ip": {"terms": {"field": "data.srcip", "size": len(ips)}, "aggs": {
+            "first": {"min": {"field": "timestamp"}}, "last": {"max": {"field": "timestamp"}},
+            "days": {"cardinality": {"script": "doc['timestamp'].value.toLocalDate().toString()"}},
+            "agents": {"terms": {"field": "agent.name", "size": 5}},
+            "rules": {"terms": {"field": "rule.description", "size": 5}}}}}})
+    attacks = {b["key"]: b for b in agg["aggregations"]["ip"]["buckets"]}
+    n = 0
+    for ev in matches(logins, attacks):
+        send(ev)
+        n += 1
+    with open(STATE, "w") as f:
+        f.write(logins[-1]["timestamp"])
+    print(f"slow-correlation: {len(logins)} logins, {n} from earlier attackers")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

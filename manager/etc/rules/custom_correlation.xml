@@ -46,4 +46,17 @@
     </mitre>
   </rule>
 
+  <!-- 119913 over weeks: integrations/slow-correlation (hourly) asks the indexer whether a
+       login's source IP attacked any server (web attack, scan, failed logins) in the last 30
+       days; routed to the agent that was logged into -->
+  <rule id="119914" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="slow.first_attack">\d</field>
+    <description>Login by $(slow.user) on $(slow.agent) from $(srcip), which attacked $(slow.targets) on $(slow.attack_days) day(s) since $(slow.first_attack): $(slow.attacks)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
 </group>
