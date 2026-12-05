@@ -26,7 +26,7 @@ MAX_IDS = 20           # contributing alert ids kept in the offense event
 WAZUH = "/var/ossec"
 DB = os.environ.get("OFFENSE_DB", f"{WAZUH}/var/offense/offense.db")
 SOCK = f"{WAZUH}/queue/sockets/queue"
-OWN_GROUP = "offense"
+SKIP_GROUPS = {"offense", "kev"}  # kev = daily vulnerability posture, not activity
 JUNK = {"", "-", "127.0.0.1", "::1", "system", "anonymous logon", "local service",
         "network service", "n/a", "null", "unknown"}
 
@@ -86,8 +86,8 @@ def db_open(path):
 def process(alert, db, now):
     """Record the alert; return a list of offense events to emit."""
     rule = alert.get("rule") or {}
-    if OWN_GROUP in (rule.get("groups") or []):
-        return []  # loop guard: never score our own offenses
+    if SKIP_GROUPS & set(rule.get("groups") or []):
+        return []  # loop guard (own offenses) + posture alerts that would re-score daily
     tactics = ",".join((rule.get("mitre") or {}).get("tactic") or [])
     agent = (alert.get("agent") or {}).get("name", "")
     out = []
@@ -200,6 +200,8 @@ def selftest():
     # loop guard
     own = A("119901", 15, srcip="9.9.9.9"); own["rule"]["groups"] = ["offense"]
     assert process(own, db, t + 60) == []
+    kev = A("119970", 12, srcip="9.9.9.9"); kev["rule"]["groups"] = ["kev"]
+    assert process(kev, db, t + 60) == []
     # window expiry: old events gone, new lone alert does not fire
     assert process(A("777", 15, srcip="1.2.3.4"), db, t + WINDOW + 100) == []
     # main(): reads alert file from argv; single-agent offense is routed to the agent

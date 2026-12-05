@@ -22,11 +22,13 @@
   </rule>
 
   <!-- Agent child processes run with the wazuh group (ENRICHED audit log: GID="wazuh").
-       Download/tunnel/interpreter/audit tools are excluded even then. -->
+       Allowlist = every binary seen under that group in 24h of real data (2026-12-05);
+       anything else (a copied/dropped binary, curl, auditctl...) still alerts. sh -c
+       children are separate execve events, so allowing the shell wrapper is safe. -->
   <rule id="119952" level="0">
     <if_sid>80792</if_sid>
-    <regex type="pcre2">\sGID="wazuh"</regex>
-    <field name="audit.exe" type="pcre2" negate="yes">/(base64|curl|wget|nc|ncat|netcat|socat|python[0-9.]*|perl|php[0-9.]*|ruby|auditctl|augenrules|rm|sudo|su)$</field>
+    <regex type="pcre2">UID="[^"]*" GID="wazuh" EUID=</regex>
+    <field name="audit.exe" type="pcre2">^/usr/s?bin/(ps|dash|bash|sed|grep|netstat|df|last|sort|id|pidof)$</field>
     <description>Command run by the Wazuh agent (noise)</description>
   </rule>
 
