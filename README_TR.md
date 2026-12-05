@@ -90,6 +90,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Web sunucu logları:** Linux ajanları nginx/apache/httpd access ve error loglarını okur (`manager/etc/shared/linux/agent.conf`); hazır web kuralları (SQLi, XSS, traversal, tarayıcılar) çalışır. Web sunucusu Docker'daysa log dizinini host'ta aynı yola bağlayın (ör. `/var/log/nginx`) ya da o dizin için `<localfile>` ekleyin. Web saldırı alarmları (seviye 6) ikinci bir `<integration>` bloğuyla offense motoruna da gider.
 - **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting). Her detektör her sunucunun kendi normalini öğrenir (`agent.name`'e göre bölünmüş); `manager/integrations/anomaly-check` (10 dakikada bir) sonuçları o sunucuya ait alarma çevirir. Böylece Threat Hunting'de, `SOC Overview` anomali panelinde ve offense motorunda görünürler (seviye 8: ajan üzerinde ek sinyal, tek başına saldırı değil). Yeni detektör ilk sonuç için ~5,5 saat veri ister.
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz. Manager'da `integrations/log-retention` (günlük) `logs/alerts` ve `logs/archives` altında 90 günden eski döndürülmüş dosyaları siler.
+- **Yedekleme:** `scripts/backup.sh` (Docker host'unda root, günlük cron) `/var/backups/wazuh`'a yazar (`BACKUP_DIR`, son 7'yi tutar, `KEEP`): manager durumu tar olarak (`etc`: ajan anahtarları ve gruplar, `queue`: wazuh-db, API ayarları; veritabanları tutarlı olsun diye manager birkaç saniye durdurulur) ve indexer snapshot'ı (alarmlar, arşiv, envanter, panolar, detektörler, monitörler) snapshot API ile; canlı veri dizininin tar'ı asla alınmaz. Kendini yeniden kuranlar dışarıda: zafiyet beslemesi (~14 GB), `logs`. Dizini host dışına kopyalayın. Geri yükleme: `sh scripts/backup.sh restore <stamp>` (manager); indexer: geri yüklenecek indeksleri silip/kapatıp `curl -k -u admin:... -X POST https://localhost:9200/_snapshot/backup/<stamp>/_restore -H 'Content-Type: application/json' -d '{"indices":"wazuh-alerts-*","include_global_state":false}'` (ya da `rename_pattern` ile yanına). Test edildi: manager geri yükleme (ajanlar döndü, gruplar korundu), alarm indeksinin yeni adla geri yüklenmesi (belge sayısı aynı).
 
 ## Tasarım kararları
 - **Resmi imaj + üstüne kopya:** Kendi Wazuh imajımızı derlemek yerine resmi imajın `/wazuh-config-mount/` mekanizması kullanılır. Wazuh sürüm güncellemesi `.env`'de tek satırdır.
@@ -117,6 +118,10 @@ Docker host'larında container imaj taraması ([Trivy](https://trivy.dev/latest/
 sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/
 echo '30 3 * * * root /usr/local/sbin/trivy-scan' | sudo tee /etc/cron.d/trivy-scan
 ```
+Günlük yedek (repo dizininden):
+```sh
+echo "15 2 * * * root cd $PWD && sh scripts/backup.sh >>/var/log/wazuh-backup.log 2>&1" | sudo tee /etc/cron.d/wazuh-backup
+```
 Ajanı gruba ata: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <ajan_id> -g linux`
 
 Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker compose up -d`.
@@ -126,7 +131,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları, trivy-scan)
-scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır)
+scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır), backup.sh
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
 

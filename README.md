@@ -91,6 +91,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Web server logs:** Linux agents read nginx/apache/httpd access and error logs (`manager/etc/shared/linux/agent.conf`); the stock web rules (SQLi, XSS, traversal, scanners) apply. Web server in Docker: bind-mount its log dir to the same host path (e.g. `/var/log/nginx`) or add a `<localfile>` for it. Web attack alerts (level 6) also feed the offense engine through a second `<integration>` block.
 - **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting). Each detector learns every server's own baseline (split by `agent.name`); `manager/integrations/anomaly-check` (every 10 min) turns results into alerts on that server, so they show in Threat Hunting, the `SOC Overview` anomalies panel and the offense engine (level 8: one more signal on the agent, not an attack by itself). New detectors need ~5.5 h of data before the first result.
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up. On the manager, `integrations/log-retention` (daily) deletes rotated `logs/alerts` and `logs/archives` files older than 90 days.
+- **Backup:** `scripts/backup.sh` (root on the Docker host, daily cron) writes to `/var/backups/wazuh` (`BACKUP_DIR`, keeps the last 7, `KEEP`): manager state as a tar (`etc` with agent keys and groups, `queue` with wazuh-db, API config; the manager is stopped for a few seconds so the databases are consistent) and an indexer snapshot (alerts, archives, inventory, dashboards, detectors, monitors) through the snapshot API, never a tar of the live data directory. Left out because they rebuild themselves: the vulnerability feed (~14 GB), `logs`. Copy the directory off the host. Restore: `sh scripts/backup.sh restore <stamp>` (manager); indexer: `curl -k -u admin:... -X POST https://localhost:9200/_snapshot/backup/<stamp>/_restore -H 'Content-Type: application/json' -d '{"indices":"wazuh-alerts-*","include_global_state":false}'` after deleting or closing the indices being restored (or add `rename_pattern` to restore beside them). Tested: manager restore (agents back, groups kept) and restoring an alert index under a new name (same document count).
 
 ## Design decisions
 - **Official image + copy on top:** instead of building our own Wazuh image, we use the official image's `/wazuh-config-mount/` mechanism. Upgrading Wazuh is one line in `.env`.
@@ -118,6 +119,10 @@ Container image scanning on Docker hosts (needs [Trivy](https://trivy.dev/latest
 sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/
 echo '30 3 * * * root /usr/local/sbin/trivy-scan' | sudo tee /etc/cron.d/trivy-scan
 ```
+Daily backup (from the repo directory):
+```sh
+echo "15 2 * * * root cd $PWD && sh scripts/backup.sh >>/var/log/wazuh-backup.log 2>&1" | sudo tee /etc/cron.d/wazuh-backup
+```
 Assign an agent to a group: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <agent_id> -g linux`
 
 Changing rules/settings: edit the file → `docker compose build && docker compose up -d`.
@@ -127,7 +132,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → files to install on agents (auditd rules, trivy-scan)
-scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup)
+scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup), backup.sh
 tests/            → sample logs + expected rule IDs
 ```
 
