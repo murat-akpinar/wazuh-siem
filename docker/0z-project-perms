@@ -5,3 +5,5 @@ W=/var/ossec
 chown -R wazuh:wazuh $W/etc/rules $W/etc/decoders $W/etc/lists $W/etc/shared
 chown root:wazuh $W/integrations/custom-offense && chmod 750 $W/integrations/custom-offense
 install -d -o wazuh -g wazuh -m 750 $W/var/offense
+# Ship archives.json to wazuh-archives-* (runs before 1-config-filebeat; filebeat_etc is a volume, idempotent)
+sed -i '/archives:/{n;s/enabled: false/enabled: true/}' /etc/filebeat/filebeat.yml
