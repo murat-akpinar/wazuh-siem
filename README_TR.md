@@ -104,7 +104,6 @@ manager/          → /var/ossec (rules, lists, shared ajan grupları, integrati
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
 tests/            → örnek loglar + beklenen kural ID'leri
-tmp/docs/         → notlar
 ```
 
 ## Panel filtreleri

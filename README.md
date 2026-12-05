@@ -104,7 +104,6 @@ manager/          → /var/ossec (rules, lists, shared agent groups, integration
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
 agent-setup/      → files to install on agents (auditd rules)
 tests/            → sample logs + expected rule IDs
-tmp/docs/         → notes
 ```
 
 ## Dashboard filters
