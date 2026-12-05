@@ -39,17 +39,18 @@ def vis(oid, title, typ, params, aggs, q="", idx=ALERTS):
 COUNT = {"id": "1", "enabled": True, "type": "count", "schema": "metric", "params": {}}
 
 
-def terms(i, field, size, schema="bucket"):
+def terms(i, field, size, schema="bucket", order="desc"):
     return {"id": i, "enabled": True, "type": "terms", "schema": schema,
-            "params": {"field": field, "size": size, "order": "desc", "orderBy": "1",
+            "params": {"field": field, "size": size, "order": order, "orderBy": "1",
                        "missingBucket": False, "otherBucket": False}}
 
 
-def table(oid, title, fields, q="", idx=ALERTS, sizes=None, metric=COUNT):
+def table(oid, title, fields, q="", idx=ALERTS, sizes=None, metric=COUNT, order="desc"):
     sizes = sizes or [20] + [1] * (len(fields) - 1)
     return vis(oid, title, "table", {"perPage": 10, "showPartialRows": False,
                                      "showMetricsAtAllLevels": False, "showTotal": False},
-               [metric] + [terms(str(n + 2), f, s) for n, (f, s) in enumerate(zip(fields, sizes))],
+               [metric] + [terms(str(n + 2), f, s, order=order)
+                           for n, (f, s) in enumerate(zip(fields, sizes))],
                q, idx)
 
 
@@ -246,6 +247,39 @@ def build():
                            [[(w1, 48)], [(w2, 16), (w3, 16), (w4, 16)], [(w5, 48)],
                             [(w6, 24), (w7, 24)], [(w8, 48)]],
                            [w1, w2, w3, w4, w5, w6, w7, w8], [ALERTS, ARCHIVES])
+
+    # --- Threat Hunting: starting points for a hunt (7 days); click a value to filter the board
+    distinct = {"id": "1", "enabled": True, "type": "cardinality", "schema": "metric",
+                "params": {"field": "rule.id"}}
+    h1 = table("hunt-ip-rules", "Hunt Source IPs by distinct rules (one IP, many behaviours)",
+               ["data.srcip", "agent.name"], "data.srcip:*", sizes=[20, 5], metric=distinct)
+    h2 = table("hunt-ip-groups", "Hunt Source IPs outside web (web attacker doing more?)",
+               ["data.srcip", "rule.groups", "rule.description"],
+               "data.srcip:* and not rule.groups:web", sizes=[20, 5, 3])
+    h3 = search("hunt-webshell", "Hunt Web server user commands (119953)", "rule.id:119953",
+                ["agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
+                 "data.audit.cwd"])
+    dl = " or ".join(f"data.audit.exe:*/{x}" for x in
+                     ("curl", "wget", "nc", "ncat", "socat", "base64", "python3", "perl", "scp"))
+    h4 = search("hunt-download", "Hunt Download / tunnel / encode commands (all, incl. silenced)",
+                dl, ["agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
+                     "data.audit.execve.a3", "data.audit.auid", "data.audit.cwd"], ARCHIVES)
+    h5 = table("hunt-rare-exe", "Hunt Rarest programs (all, incl. silenced)",
+               ["data.audit.exe", "agent.name"], "data.audit.exe:*", ARCHIVES, sizes=[30, 3],
+               order="asc")
+    h6 = table("hunt-fim-who", "Hunt FIM: which process changed which file",
+               ["syscheck.audit.process.name", "syscheck.path", "agent.name"],
+               "syscheck.audit.process.name:*", sizes=[15, 10, 3])
+    h7 = bars("hunt-logins", "Hunt Successful logins over time (by user: odd hours?)",
+              "rule.groups:authentication_success", split="data.dstuser")
+    h8 = search("hunt-persistence", "Hunt Project FIM / persistence rules (1199 3x)",
+                "rule.id:11993*", ["agent.name", "rule.id", "syscheck.path",
+                                   "syscheck.audit.login_user.name", "syscheck.audit.process.name"])
+    out["hunting"] = dashboard("hunt-overview", "Threat Hunting",
+                               [[(h1, 24), (h2, 24)], [(h3, 48)], [(h4, 48)],
+                                [(h5, 24), (h6, 24)], [(h7, 48)], [(h8, 48)]],
+                               [h1, h2, h3, h4, h5, h6, h7, h8], [ALERTS, ARCHIVES],
+                               time_from="now-7d")
     return out
 
 

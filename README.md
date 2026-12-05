@@ -170,6 +170,7 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 | `File integrity (FIM)` | 24 h | Event types, changed paths, events with hash |
 | `SCA (CIS hardening)` | 24 h | Pass/fail ratio, results per CIS policy, failed checks per agent |
 | `Web traffic` | 24 h | Requests over time by status, status codes, top clients and URLs (every request, from `wazuh-archives-*`); web attacks over time, attacking IPs, attacked URLs, attack events |
+| `Threat Hunting` | 7 d | Hunt starting points: source IPs by distinct rules, IPs active outside web, web server user commands (119953), download/tunnel/encode commands and rarest programs (from `wazuh-archives-*`, silenced ones included), which process changed which file (FIM whodata), successful logins over time per user, project FIM/persistence rules. Click a value to filter the whole board |
 | `Vulnerabilities` | 7 d (KEV) | Severity, CVEs per agent, top packages, KEV CVEs, Critical/High list by CVSS, container images (Trivy: distinct CVEs per image, top packages, KEV, critical list). The inventory has no time field, so it always shows the current state |
 
 **`SOC Overview` contents:**
