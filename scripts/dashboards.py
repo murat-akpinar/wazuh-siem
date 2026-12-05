@@ -145,7 +145,7 @@ def build():
                                 [c1, c2, c3, c4], [ALERTS])
 
     # --- File integrity
-    q = "rule.groups:syscheck"
+    q = "rule.groups:(syscheck or malware)"  # 119940 (malicious hash) is FIM-based but grouped malware
     f1 = pie("fim-events", "FIM Event types", "syscheck.event", q)
     f2 = table("fim-paths", "FIM Changed paths", ["syscheck.path", "agent.name"], q, sizes=[30, 5])
     f3 = search("fim-list", "FIM Events", q,
