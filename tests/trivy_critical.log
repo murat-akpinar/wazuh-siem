@@ -1,0 +1,1 @@
+{"trivy":{"image":"nginx:1.25","container":"web","cve":"CVE-2026-1001","severity":"CRITICAL","pkg":"openssl","installed":"3.0.1","fixed":"3.0.9","cvss":9.8,"class":"os-pkgs","target":"nginx:1.25 (debian 12)","title":"openssl: RCE","kev":"no","ransomware":""}}

@@ -45,11 +45,11 @@ def terms(i, field, size, schema="bucket"):
                        "missingBucket": False, "otherBucket": False}}
 
 
-def table(oid, title, fields, q="", idx=ALERTS, sizes=None):
+def table(oid, title, fields, q="", idx=ALERTS, sizes=None, metric=COUNT):
     sizes = sizes or [20] + [1] * (len(fields) - 1)
     return vis(oid, title, "table", {"perPage": 10, "showPartialRows": False,
                                      "showMetricsAtAllLevels": False, "showTotal": False},
-               [COUNT] + [terms(str(n + 2), f, s) for n, (f, s) in enumerate(zip(fields, sizes))],
+               [metric] + [terms(str(n + 2), f, s) for n, (f, s) in enumerate(zip(fields, sizes))],
                q, idx)
 
 
@@ -202,10 +202,27 @@ def build():
                 idx=VULNS, sort=("vulnerability.score.base", "desc"))
     v5 = search("vuln-kev", "Vulns KEV (actively exploited)", "rule.id:(119970 or 119971)",
                 ["agent.name", "data.kev.cve", "data.kev.packages", "data.kev.due_date"])
+    # container images (trivy-scan re-reports daily: count distinct CVEs, not events)
+    trivy = "rule.id:(119991 or 119992 or 119993)"
+    ucve = {"id": "1", "enabled": True, "type": "cardinality", "schema": "metric",
+            "params": {"field": "data.trivy.cve"}}
+    c1 = table("trivy-images", "Container images: CVEs per image",
+               ["data.trivy.image", "data.trivy.severity", "agent.name"], trivy,
+               sizes=[20, 2, 5], metric=ucve)
+    c2 = table("trivy-pkgs", "Container images: top packages", ["data.trivy.pkg", "data.trivy.class"],
+               trivy, sizes=[20, 2], metric=ucve)
+    c3 = search("trivy-kev", "Container images: KEV (actively exploited)", "rule.id:119993",
+                ["agent.name", "data.trivy.container", "data.trivy.image", "data.trivy.cve",
+                 "data.trivy.pkg", "data.trivy.fixed", "data.trivy.ransomware"])
+    c4 = search("trivy-critical", "Container images: Critical",
+                "rule.id:119991 or (rule.id:119993 and data.trivy.severity:CRITICAL)",
+                ["agent.name", "data.trivy.image", "data.trivy.cve", "data.trivy.cvss",
+                 "data.trivy.pkg", "data.trivy.installed", "data.trivy.fixed", "data.trivy.target"])
     out["vulnerabilities"] = dashboard(
         "vuln-overview", "Vulnerabilities",
-        [[(v1, 16), (v2, 16), (v3, 16)], [(v5, 48)], [(v4, 48)]],
-        [v1, v2, v3, v4, v5], [ALERTS, VULNS], time_from="now-7d")
+        [[(v1, 16), (v2, 16), (v3, 16)], [(v5, 48)], [(v4, 48)],
+         [(c1, 24), (c2, 24)], [(c3, 48)], [(c4, 48)]],
+        [v1, v2, v3, v4, v5, c1, c2, c3, c4], [ALERTS, VULNS], time_from="now-7d")
     # --- Web traffic: every request (archives, level-0 included) + web attack alerts
     req, atk = "decoder.name:web-accesslog", "rule.groups:web and rule.groups:attack"
     w1 = bars("web-requests", "Web Requests over time (by status)", req, ARCHIVES, "data.id")

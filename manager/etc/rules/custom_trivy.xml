@@ -1,0 +1,31 @@
+<!-- Container image vulnerabilities from agent-setup/trivy-scan (daily, one event per
+     HIGH/CRITICAL finding). ID 119990-119999. Posture, not activity: the "trivy" group is
+     kept out of the offense engine; the KEV rule is in "kev" (kev monitor, not critical). -->
+<group name="local,vulnerability-detector,trivy,">
+
+  <rule id="119990" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="trivy.cve">\.</field>
+    <description>Trivy: $(trivy.cve) in $(trivy.image)</description>
+  </rule>
+
+  <rule id="119991" level="10">
+    <if_sid>119990</if_sid>
+    <field name="trivy.severity">^CRITICAL$</field>
+    <description>Container image $(trivy.image): critical $(trivy.cve) in $(trivy.pkg) $(trivy.installed)</description>
+  </rule>
+
+  <rule id="119992" level="5">
+    <if_sid>119990</if_sid>
+    <field name="trivy.severity">^HIGH$</field>
+    <description>Container image $(trivy.image): high $(trivy.cve) in $(trivy.pkg) $(trivy.installed)</description>
+  </rule>
+
+  <rule id="119993" level="13">
+    <if_sid>119991,119992</if_sid>
+    <field name="trivy.kev">^yes$</field>
+    <description>Actively exploited $(trivy.cve) (CISA KEV) in container $(trivy.container) ($(trivy.image), $(trivy.pkg))</description>
+    <group>kev,</group>
+  </rule>
+
+</group>

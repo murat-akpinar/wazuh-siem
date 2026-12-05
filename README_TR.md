@@ -69,6 +69,8 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
 | 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
+| 119991 / 119992 | Container imajı (Trivy): kritik / yüksek CVE |
+| 119993 | Container imajındaki CVE CISA KEV'de (seviye 13) |
 | 119980–119986 | Web isteğinin URL'sinde saldırı: reverse shell, komut enjeksiyonu, Log4Shell, base64 ile gizlenmiş komut, PHP wrapper / dosya dahil etme, bulut metadata SSRF, `/etc/passwd` gibi dosya okuma. Sadece URL: POST gövdesi access log'da yok |
 
 Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
@@ -78,6 +80,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).
+- **Container imajları (Trivy):** Wazuh'un zafiyet tespiti sadece host'un deb/rpm paketlerini görür. `agent-setup/trivy-scan` (Docker host'larında günlük cron) çalışan container'ların imajlarını, işletim sistemi ve uygulama bağımlılıklarıyla (jar, pip, npm, Go) tarar, HIGH/CRITICAL bulgu başına bir satırı `/var/log/trivy/findings.json`'a yazar; ajan bunu gönderir. CISA KEV'i kendisi indirip eşleşmeleri işaretler (119993). Bunlar duruş bilgisi, olay değil: offense motoruna girmez. Sınırlar: Trivy DB'si ve KEV için internet gerekir; bulgular her gün yeniden raporlanır.
 - **Web sunucu logları:** Linux ajanları nginx/apache/httpd access ve error loglarını okur (`manager/etc/shared/linux/agent.conf`); hazır web kuralları (SQLi, XSS, traversal, tarayıcılar) çalışır. Web sunucusu Docker'daysa log dizinini host'ta aynı yola bağlayın (ör. `/var/log/nginx`) ya da o dizin için `<localfile>` ekleyin. Web saldırı alarmları (seviye 6) ikinci bir `<integration>` bloğuyla offense motoruna da gider.
 - **Anomali tespiti:** `config/anomaly/` altında dört OpenSearch detektörü, bkz. [Panolar, anomali detektörleri ve alerting](#panolar-anomali-detektörleri-ve-alerting).
 - **Saklama:** `scripts/setup.sh` alarm ve arşiv indekslerine 90 günlük saklama politikası yükler; disk dolmaz.
@@ -102,6 +105,11 @@ Linux ajanlarında komut izleme:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+Docker host'larında container imaj taraması ([Trivy](https://trivy.dev/latest/getting-started/installation/) gerekir):
+```sh
+sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/
+echo '30 3 * * * root /usr/local/sbin/trivy-scan' | sudo tee /etc/cron.d/trivy-scan
+```
 Ajanı gruba ata: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <ajan_id> -g linux`
 
 Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker compose up -d`.
@@ -110,7 +118,7 @@ Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker
 ```
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
-agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları)
+agent-setup/      → ajanlara kurulacak dosyalar (auditd kuralları, trivy-scan)
 scripts/          → test.sh (kural regresyonu), dashboards.py (config/dashboards üretir), setup.sh (saklama + panolar, wazuh.setup çalıştırır)
 tests/            → örnek loglar + beklenen kural ID'leri
 ```
@@ -155,7 +163,7 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 | `File integrity (FIM)` | 24 saat | Olay türleri, değişen yollar, hash'li olaylar |
 | `SCA (CIS hardening)` | 24 saat | Geçti/kaldı oranı, CIS politikası başına sonuçlar, ajan başına başarısız kontroller |
 | `Web traffic` | 24 saat | Duruma göre zaman içinde istekler, durum kodları, en çok istek yapan istemciler ve URL'ler (tüm istekler, `wazuh-archives-*`'ten); zaman içinde web saldırıları, saldıran IP'ler, saldırılan URL'ler, saldırı olayları |
-| `Vulnerabilities` | 7 gün (KEV) | Önem derecesi, ajan başına CVE, en çok etkilenen paketler, KEV CVE'leri, CVSS'e göre Critical/High listesi. Envanterde zaman alanı yok, her zaman güncel durumu gösterir |
+| `Vulnerabilities` | 7 gün (KEV) | Önem derecesi, ajan başına CVE, en çok etkilenen paketler, KEV CVE'leri, CVSS'e göre Critical/High listesi, container imajları (Trivy: imaj başına tekil CVE, en çok etkilenen paketler, KEV, kritik listesi). Envanterde zaman alanı yok, her zaman güncel durumu gösterir |
 
 **`SOC Overview` içeriği:**
 
@@ -186,7 +194,7 @@ Sonuçlar: Dashboard → OpenSearch Plugins → Anomaly Detection.
 |---|---|---|
 | `wazuh-critical-alerts` | 1 dk | Son 2 dakikada seviye ≥ 12 alarm (KEV ve offense hariç, onların kendi monitörü var); sonuç ajan ve kurala göre gruplu |
 | `wazuh-offenses` | 1 dk | Son 2 dakikada offense açıldı; varlık ve önem derecesine göre gruplu |
-| `wazuh-kev` | 60 dk | Bir ajanda aktif istismar edilen CVE var (son 1 günde KEV alarmı) |
+| `wazuh-kev` | 60 dk | Bir ajanda ya da container imajlarından birinde aktif istismar edilen CVE var (son 1 günde KEV alarmı) |
 | `wazuh-anomalies` | 10 dk | Bir anomali detektörü son 20 dakikada anomaly grade > 0.7 bildirdi |
 
 Faydalı filtreler: offense'ler `rule.groups:offense` · proje kuralları `rule.id:[119900 TO 119999]`.

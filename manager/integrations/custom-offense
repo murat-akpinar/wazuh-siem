@@ -26,7 +26,7 @@ MAX_IDS = 20           # contributing alert ids kept in the offense event
 WAZUH = "/var/ossec"
 DB = os.environ.get("OFFENSE_DB", f"{WAZUH}/var/offense/offense.db")
 SOCK = f"{WAZUH}/queue/sockets/queue"
-SKIP_GROUPS = {"offense", "kev"}  # kev = daily vulnerability posture, not activity
+SKIP_GROUPS = {"offense", "kev", "trivy"}  # kev/trivy = daily vulnerability posture, not activity
 JUNK = {"", "-", "127.0.0.1", "::1", "system", "anonymous logon", "local service",
         "network service", "n/a", "null", "unknown"}
 

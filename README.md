@@ -69,6 +69,8 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119950 | base64 executed (obfuscated command) |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
+| 119991 / 119992 | Container image (Trivy): critical / high CVE |
+| 119993 | Container image CVE is in CISA KEV (level 13) |
 | 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell, base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |
 
 The block was chosen not to collide with community rulesets (SOCFortress etc.).
@@ -78,6 +80,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
+- **Container images (Trivy):** Wazuh's vulnerability detector only sees host deb/rpm packages. `agent-setup/trivy-scan` (daily cron on Docker hosts) scans the images of running containers, OS and app dependencies (jar, pip, npm, Go), and writes one line per HIGH/CRITICAL finding to `/var/log/trivy/findings.json`; the agent ships it. It downloads CISA KEV itself and flags matches (119993). Posture, not activity: these rules stay out of the offense engine. Limits: needs internet for the Trivy DB and KEV; findings are re-reported every day.
 - **Web server logs:** Linux agents read nginx/apache/httpd access and error logs (`manager/etc/shared/linux/agent.conf`); the stock web rules (SQLi, XSS, traversal, scanners) apply. Web server in Docker: bind-mount its log dir to the same host path (e.g. `/var/log/nginx`) or add a `<localfile>` for it. Web attack alerts (level 6) also feed the offense engine through a second `<integration>` block.
 - **Anomaly detection:** four OpenSearch detectors in `config/anomaly/`, see [Dashboards, anomaly detectors and alerting](#dashboards-anomaly-detectors-and-alerting).
 - **Retention:** `scripts/setup.sh` loads a 90-day retention policy onto the alert and archive indices so the disk doesn't fill up.
@@ -102,6 +105,11 @@ Command monitoring on Linux agents:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
 ```
+Container image scanning on Docker hosts (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
+```sh
+sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/
+echo '30 3 * * * root /usr/local/sbin/trivy-scan' | sudo tee /etc/cron.d/trivy-scan
+```
 Assign an agent to a group: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups -a -i <agent_id> -g linux`
 
 Changing rules/settings: edit the file → `docker compose build && docker compose up -d`.
@@ -110,7 +118,7 @@ Changing rules/settings: edit the file → `docker compose build && docker compo
 ```
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf
-agent-setup/      → files to install on agents (auditd rules)
+agent-setup/      → files to install on agents (auditd rules, trivy-scan)
 scripts/          → test.sh (rule regression), dashboards.py (generates config/dashboards), setup.sh (retention + dashboards, run by wazuh.setup)
 tests/            → sample logs + expected rule IDs
 ```
@@ -155,7 +163,7 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 | `File integrity (FIM)` | 24 h | Event types, changed paths, events with hash |
 | `SCA (CIS hardening)` | 24 h | Pass/fail ratio, results per CIS policy, failed checks per agent |
 | `Web traffic` | 24 h | Requests over time by status, status codes, top clients and URLs (every request, from `wazuh-archives-*`); web attacks over time, attacking IPs, attacked URLs, attack events |
-| `Vulnerabilities` | 7 d (KEV) | Severity, CVEs per agent, top packages, KEV CVEs, Critical/High list by CVSS. The inventory has no time field, so it always shows the current state |
+| `Vulnerabilities` | 7 d (KEV) | Severity, CVEs per agent, top packages, KEV CVEs, Critical/High list by CVSS, container images (Trivy: distinct CVEs per image, top packages, KEV, critical list). The inventory has no time field, so it always shows the current state |
 
 **`SOC Overview` contents:**
 
@@ -186,7 +194,7 @@ Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
 |---|---|---|
 | `wazuh-critical-alerts` | 1 min | Any alert with level ≥ 12 in the last 2 min (KEV and offense excluded, they have their own monitors); result grouped by agent and rule |
 | `wazuh-offenses` | 1 min | An offense was opened in the last 2 min; grouped by entity and severity |
-| `wazuh-kev` | 60 min | An agent has an actively exploited CVE (KEV alert in the last day) |
+| `wazuh-kev` | 60 min | An agent or one of its container images has an actively exploited CVE (KEV alert in the last day) |
 | `wazuh-anomalies` | 10 min | An anomaly detector reported anomaly grade > 0.7 in the last 20 min |
 
 Useful filters: offenses `rule.groups:offense` · project rules `rule.id:[119900 TO 119999]`.

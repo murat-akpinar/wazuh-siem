@@ -1,0 +1,1 @@
+{"trivy":{"image":"app:latest","container":"app","cve":"CVE-2021-44228","severity":"HIGH","pkg":"org.apache.logging.log4j:log4j-core","installed":"2.14.1","fixed":"2.15.0","cvss":10,"class":"lang-pkgs","target":"app.jar","title":"log4j-core: Log4Shell","kev":"yes","ransomware":"Known"}}
