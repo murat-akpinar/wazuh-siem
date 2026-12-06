@@ -225,8 +225,9 @@ def build():
     f1 = pie("fim-events", "FIM Event types", "syscheck.event", q)
     f2 = table("fim-paths", "FIM Changed paths", ["syscheck.path", "agent.name"], q, sizes=[30, 5])
     f3 = search("fim-list", "FIM Events", q,
-                ["agent.name", "syscheck.event", "syscheck.path", "syscheck.sha256_after",
-                 "rule.description"])
+                ["agent.name", "syscheck.event", "syscheck.path", "syscheck.audit.login_user.name",
+                 "syscheck.audit.effective_user.name", "syscheck.audit.process.name",
+                 "rule.description", "syscheck.sha256_after"])
     out["fim"] = dashboard("fim-overview", "File integrity (FIM)",
                            [[(f1, 16), (f2, 32)], [(f3, 48)]], [f1, f2, f3], [ALERTS])
 
