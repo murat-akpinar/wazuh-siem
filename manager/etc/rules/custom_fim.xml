@@ -38,7 +38,7 @@
        the package manager's own log if that matters. -->
   <rule id="119933" level="12">
     <if_sid>550,554</if_sid>
-    <field name="file" type="pcre2">^/usr/s?bin/</field>
+    <field name="file" type="pcre2">^/usr/(local/)?s?bin/</field>
     <field name="process_name" type="pcre2" negate="yes">^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python\S*)$</field>
     <description>System binary $(file) written by $(process_name), not the package manager</description>
     <mitre>

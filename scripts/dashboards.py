@@ -39,17 +39,18 @@ def vis(oid, title, typ, params, aggs, q="", idx=ALERTS):
 COUNT = {"id": "1", "enabled": True, "type": "count", "schema": "metric", "params": {}}
 
 
-def terms(i, field, size, schema="bucket", order="desc"):
+def terms(i, field, size, schema="bucket", order="desc", missing=False):
     return {"id": i, "enabled": True, "type": "terms", "schema": schema,
             "params": {"field": field, "size": size, "order": order, "orderBy": "1",
-                       "missingBucket": False, "otherBucket": False}}
+                       "missingBucket": missing, "missingBucketLabel": "-", "otherBucket": False}}
 
 
-def table(oid, title, fields, q="", idx=ALERTS, sizes=None, metric=COUNT, order="desc"):
+def table(oid, title, fields, q="", idx=ALERTS, sizes=None, metric=COUNT, order="desc",
+          missing=False):
     sizes = sizes or [20] + [1] * (len(fields) - 1)
     return vis(oid, title, "table", {"perPage": 10, "showPartialRows": False,
                                      "showMetricsAtAllLevels": False, "showTotal": False},
-               [metric] + [terms(str(n + 2), f, s, order=order)
+               [metric] + [terms(str(n + 2), f, s, order=order, missing=missing)
                            for n, (f, s) in enumerate(zip(fields, sizes))],
                q, idx)
 
@@ -134,7 +135,8 @@ def build():
     kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971 or 119972)",
                  ["rule.level", "agent.name", "data.kev.cve", "data.kev.internet_facing",
                   "data.kev.packages", "data.kev.ransomware", "data.kev.due_date"])
-    anom = search("soc-anomalies", "SOC Anomalies (per server)", "rule.groups:anomaly",
+    # by ID: UEBA (119922-24) is in the anomaly group too and has none of these fields
+    anom = search("soc-anomalies", "SOC Anomalies (per server)", "rule.id:(119920 or 119921)",
                   ["agent.name", "data.anomaly.detector", "data.anomaly.grade",
                    "data.anomaly.features"])
     lv = pie("soc-levels", "SOC Alert levels", "rule.level", size=16)
@@ -191,8 +193,10 @@ def build():
     fail, ok = "rule.groups:authentication_failed", "rule.groups:authentication_success"
     a1 = table("auth-failed-srcip", "Auth Failed logins by source IP", ["data.srcip", "agent.name"],
                fail, sizes=[20, 5])
-    a2 = table("auth-failed-user", "Auth Failed logins by user", ["data.dstuser", "agent.name"], fail,
-               sizes=[20, 5])
+    # sshd puts an existing user in dstuser, a non-existent one (spraying) in srcuser
+    a2 = table("auth-failed-user", "Auth Failed logins by user (existing / non-existent)",
+               ["data.dstuser", "data.srcuser", "agent.name"], fail, sizes=[20, 20, 5],
+               missing=True)
     a3 = table("auth-success", "Auth Successful logins (user, source IP)",
                ["data.dstuser", "data.srcip", "agent.name"], ok, sizes=[20, 10, 5])
     a4 = search("auth-events", "Auth Events", f"{fail} or {ok}",

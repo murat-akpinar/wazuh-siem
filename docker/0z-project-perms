@@ -2,6 +2,9 @@
 # Runs after 0-wazuh-init: copied project files end up root:root; fix ownership so the
 # wazuh user can read them and write merged.mg into the group directories.
 W=/var/ossec
+# rootcheck's rootkit/trojan signatures ship only in the default group; agents in our groups
+# logged "No rootcheck_files file" and skipped those checks
+cp -n $W/etc/shared/default/rootkit_files.txt $W/etc/shared/default/rootkit_trojans.txt $W/etc/shared/linux/
 chown -R wazuh:wazuh $W/etc/rules $W/etc/decoders $W/etc/lists $W/etc/shared
 chown root:wazuh $W/integrations/custom-offense $W/integrations/kev-check $W/integrations/anomaly-check $W/integrations/ueba-check $W/integrations/slow-correlation $W/integrations/log-retention $W/integrations/blocklist-update $W/integrations/siem-health $W/integrations/webshell-source
 chmod 750 $W/integrations/custom-offense $W/integrations/kev-check $W/integrations/anomaly-check $W/integrations/ueba-check $W/integrations/slow-correlation $W/integrations/log-retention $W/integrations/blocklist-update $W/integrations/siem-health $W/integrations/webshell-source

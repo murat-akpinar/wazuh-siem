@@ -2,8 +2,9 @@
 ## password hash files with "audit-wazuh-r" (rule 119958).
 ## Install (on every Linux agent, as root):
 ##   sudo cp linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
--a exit,always -F arch=b64 -S execve -k audit-wazuh-c
--a exit,always -F arch=b32 -S execve -k audit-wazuh-c
+## execveat too: fexecve / fileless (memfd) loaders exec through it, not execve
+-a exit,always -F arch=b64 -S execve -S execveat -k audit-wazuh-c
+-a exit,always -F arch=b32 -S execve -S execveat -k audit-wazuh-c
 ## Password hash reads (rule 119958, T1003.008)
 -w /etc/shadow -p r -k audit-wazuh-r
 -w /etc/gshadow -p r -k audit-wazuh-r

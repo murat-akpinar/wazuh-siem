@@ -82,11 +82,12 @@
        history -c and unset HISTFILE are shell builtins (no execve): not visible here. "service
        X stop" is a shell script that ends in "systemctl stop X.service" on systemd hosts (caught
        there); RHEL's legacy "service auditd stop" does not, only 119917 sees it (after 1 h).
+       "systemctl kill -s HUP rsyslog" is logrotate's nightly reopen (seen 00:00), not a stop.
        ponytail: a wazuh-agent package upgrade stops the agent via systemctl too (one alert per
        upgrade); exclude by parent if upgrades get noisy. -->
   <rule id="119961" level="12">
     <if_sid>80792</if_sid>
-    <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/systemctl" .* a\d+="(stop|disable|mask|kill)" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
+    <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/systemctl" .* a\d+="(stop|disable|mask|kill(?!" a\d+="(-s|--signal)" a\d+="(SIG)?(HUP|USR1)"|" a\d+="(-s|--signal=)(SIG)?(HUP|USR1)"))" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
     <description>Defense evasion: $(audit.exe) $(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3) (logs/history wiped or security service stopped)</description>
     <mitre>
       <id>T1070.002</id>
@@ -180,6 +181,16 @@
     <if_sid>80784</if_sid>
     <field name="audit.exe" type="pcre2">^(/usr/(s?bin|lib/openssh|libexec/openssh)/(sshd|sshd-session|sshd-auth|unix_chkpwd|sudo|su|login|cron|crond|atd|passwd|chage|chpasswd|chfn|chsh|newusers|useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|newgrp|sg|vipw|vigr|pwck|grpck|pwconv|grpconv|pwunconv|grpunconv|dpkg|rpm|systemd-sysusers)|/usr/lib/systemd/systemd(-executor)?|/usr/lib(exec)?/polkit(-1)?/polkit-agent-helper-1|/var/ossec/bin/wazuh-(syscheckd|modulesd|agentd))$</field>
     <description>Password file read by the login/account stack (noise)</description>
+  </rule>
+
+  <!-- debconf (perl, comm "frontend"/"dpkg-preconfigu") and adduser/deluser read shadow on
+       every apt install: 29 level-12 alerts and a false offense for one php-fpm install
+       (2026-12-06). ponytail: comm is the process name, a root attacker running perl could
+       rename it; the proctitle has the script path if this needs tightening. -->
+  <rule id="119967" level="0">
+    <if_sid>80784</if_sid>
+    <regex type="pcre2">comm="(frontend|dpkg-preconfigu|adduser|deluser|addgroup|delgroup)" exe="/usr/bin/perl"</regex>
+    <description>Password file read by debconf / adduser during a package install (noise)</description>
   </rule>
 
   <rule id="119958" level="12">
