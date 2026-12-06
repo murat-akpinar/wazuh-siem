@@ -248,6 +248,8 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 
 Sonuçlar: Dashboard → OpenSearch Plugins → Anomaly Detection.
 
+`scripts/setup.sh`, `.opendistro-anomaly-checkpoints` indeksini kendisi kurar (`config/anomaly-checkpoints.json`, admin sertifikasıyla). AD 2.19.6 plugin'inin kendi mapping'i cold-start örneği taşıyan her checkpoint'i reddediyordu (`MapperParsingException [samples.value_list]`). Bu yüzden seyrek veride çalışan detektörler (başarısız giriş, komut) hiç INIT %0'dan çıkmıyordu.
+
 **Alerting monitörleri** (`config/alerting/`, Dashboard → OpenSearch Plugins → Alerting). Henüz bildirim kanalı yok: tetiklenen monitör Alerting sayfasında *Active* alarm olarak görünür, koşul ortadan kalkınca kapanır. Bildirim almak için bir kanal (Notifications) ve tetikleyiciye throttle'lı bir action eklenir.
 
 | Monitör | Sıklık | Ne zaman tetiklenir |

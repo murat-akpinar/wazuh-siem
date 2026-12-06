@@ -64,6 +64,26 @@ for p in wazuh-alerts-* wazuh-archives-*; do
   esac
 done
 
+# AD 2.19.6 bug: its own checkpoint mapping makes samples.value_list a nested object, but the
+# plugin writes a plain double array, so every checkpoint carrying cold-start samples is
+# rejected (CheckpointWriteWorker MapperParsingException [samples.value_list]), the samples are
+# lost and sparse HC detectors sit in INIT 0% forever. Create the index with value_list as double
+# (as the plugin's forecast-checkpoint.json has it) before the plugin does; a broken one is
+# replaced with the running detectors stopped. System index: needs the admin certificate.
+K=config/wazuh_indexer_ssl_certs
+ad_x() { curl -sk --cert $K/admin.pem --key $K/admin-key.pem "$@"; }
+case $(ad_x "$U/.opendistro-anomaly-checkpoints/_mapping") in
+  *'"value_list":{"type":"double"}'*) echo "anomaly checkpoints: mapping ok" ;;
+  *'"value_list":{"type":"nested"'* | *index_not_found_exception*)
+    run=$(ad_x "$U/.opendistro-anomaly-detector-jobs/_search?q=enabled:true&size=100&_source=false" | grep -o '"_id":"[^"]*"' | cut -d'"' -f4 || true)
+    for id in $run; do curl -sk -u "$A" -X POST "$U/_plugins/_anomaly_detection/detectors/$id/_stop" >/dev/null; done
+    ad_x -X DELETE "$U/.opendistro-anomaly-checkpoints" >/dev/null
+    ad_x -X PUT "$U/.opendistro-anomaly-checkpoints" -H 'Content-Type: application/json' -d @config/anomaly-checkpoints.json; echo
+    for id in $run; do curl -sk -u "$A" -X POST "$U/_plugins/_anomaly_detection/detectors/$id/_start" >/dev/null; done
+    echo "anomaly checkpoints: index (re)created, restarted: $(echo $run)" ;;
+  *) echo "anomaly checkpoints: mapping not readable (admin cert?), skipped" >&2 ;;
+esac
+
 # Anomaly detectors: create + start only when new; an existing name is left alone (it may
 # have been stopped or tuned on purpose in the UI)
 for f in config/anomaly/*.json; do

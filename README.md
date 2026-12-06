@@ -254,6 +254,8 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 
 Results: Dashboard → OpenSearch Plugins → Anomaly Detection.
 
+`scripts/setup.sh` creates the `.opendistro-anomaly-checkpoints` index itself (`config/anomaly-checkpoints.json`, with the admin certificate): the AD 2.19.6 plugin's own mapping rejects every checkpoint that carries cold-start samples (`MapperParsingException [samples.value_list]`), so detectors on sparse data (failed logins, commands) stayed in INIT 0% for good.
+
 **Alerting monitors** (`config/alerting/`, Dashboard → OpenSearch Plugins → Alerting). No notification channel is configured yet: a firing monitor shows as an *Active* alert in the Alerting page and completes when its condition clears. To get notified, add a channel (Notifications) and an action with throttling to the trigger.
 
 | Monitor | Runs every | Fires when |

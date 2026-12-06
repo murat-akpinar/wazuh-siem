@@ -114,6 +114,9 @@ services:
       - ./config/ism-retention.json:/setup/config/ism-retention.json:ro
       - ./config/dashboards:/setup/config/dashboards:ro
       - ./config/anomaly:/setup/config/anomaly:ro
+      - ./config/anomaly-checkpoints.json:/setup/config/anomaly-checkpoints.json:ro
+      - ./config/wazuh_indexer_ssl_certs/admin.pem:/setup/config/wazuh_indexer_ssl_certs/admin.pem:ro
+      - ./config/wazuh_indexer_ssl_certs/admin-key.pem:/setup/config/wazuh_indexer_ssl_certs/admin-key.pem:ro
       - ./config/alerting:/setup/config/alerting:ro
     depends_on:
       - wazuh.dashboard
