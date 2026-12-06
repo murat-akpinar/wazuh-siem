@@ -141,7 +141,9 @@ Linux agent (Ubuntu/Debian; same version as the manager, a newer agent is refuse
 ```sh
 curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
 echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
-sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1
+# net-tools: the agent's listening-port check (rule 533, a new port = bind shell / backdoor)
+# and rootcheck's port check call netstat, which recent distros no longer install
+sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1 net-tools
 sudo apt-mark hold wazuh-agent && sudo systemctl enable --now wazuh-agent
 ```
 In LXC containers auditd does not run: no command monitoring and no whodata (the agent logs "Who-data engine could not start" and FIM falls back to real-time); logs, FIM, SCA, inventory and vulnerability scanning work.

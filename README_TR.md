@@ -141,7 +141,9 @@ Linux ajanı (Ubuntu/Debian; sürüm manager'la aynı olmalı, yenisi reddedilir
 ```sh
 curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
 echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
-sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1
+# net-tools: ajanın dinleyen port denetimi (kural 533, yeni port = bind shell / arka kapı) ve
+# rootcheck'in port denetimi netstat çağırır; yeni dağıtımlar onu artık kurmuyor
+sudo apt-get update && sudo WAZUH_MANAGER=<manager_ip> WAZUH_AGENT_GROUP=linux apt-get install wazuh-agent=4.14.9-1 net-tools
 sudo apt-mark hold wazuh-agent && sudo systemctl enable --now wazuh-agent
 ```
 LXC container'larında auditd çalışmaz: komut izleme ve whodata olmaz (ajan "Who-data engine could not start" yazar, FIM real-time'a düşer); log, FIM, SCA, envanter ve zafiyet taraması çalışır.
