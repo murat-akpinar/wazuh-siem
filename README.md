@@ -81,7 +81,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119940 | Known malicious file hash (`lists/malware-hashes`; contains the EICAR test hash) → quarantine active response |
 | 119941 / 119942 | Malicious file quarantined on the agent / not quarantined (reason: system directory, hash changed, symlink, already gone) |
 | 119950 | base64 executed (obfuscated command) |
-| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Also when stock 92600–92606 (python exec at level 0, `ps aux`, `ls -aR`, `lscpu`, `scp` at level 6) claim the exec before 80792 |
+| 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Also when stock 92600–92606 (python exec at level 0, `ps aux`, `ls -aR`, `lscpu`, `scp` at level 6) claim the exec before 80792. A web server user's reverse shell, container escape or log wiping is reported as the more specific 119955–57 / 119961 / 119963 (also children of 119953, same level) |
 | 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
 | 119957 | Container escape set-up (12): `docker`/`podman`/`nerdctl` with `--privileged`, `--pid=host`, host root (`-v /:/...`) or the docker socket mounted; `nsenter -t 1` |
 | 119958 | `/etc/shadow` or `gshadow` read by anything but the login/account stack or Wazuh itself (12, T1003.008; read watch in `linux-audit.rules`); 119962 (0) = known readers (sshd, sudo, cron, systemd, unix_chkpwd, passwd tools, syscheck/SCA); 119967 (0) = debconf and adduser (perl) reading it during every `apt install` |

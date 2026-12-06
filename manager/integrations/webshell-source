@@ -34,6 +34,10 @@ LAG = timedelta(seconds=60)       # let the web line reach the indexer before pa
 LOOKBACK = timedelta(minutes=20)  # first run / lost state
 SCRIPT = re.compile(r"\.(php\d?|phtml|phar|jspx?|aspx?|ashx|cgi|pl|py)(\?|$)", re.I)
 WEB_USERS = ["www-data", "nginx", "apache", "httpd", "lighttpd"]   # same list as rule 119953
+# 119953 and its level-12 children (a web server user's reverse shell lands on 119956, not 119953);
+# the children also fire for other users, so their raw record must name a web server user
+CMD_RULES = ["119953", "119955", "119956", "119957", "119961", "119963"]
+WEB_UID = re.compile(r'UID="(%s)" GID=' % "|".join(WEB_USERS))
 EXECVE = re.compile(r"type=EXECVE msg=\S+ argc=\d+ (.*?)(?= type=|\x1d|$)")
 ARG = re.compile(r'a\d+=(?:"([^"]*)"|([0-9A-F]+))')
 
@@ -149,6 +153,8 @@ def selftest():
     assert cmdline(raw) == "sh -c -- cat /etc/passwd", cmdline(raw)
     assert cmdline('type=EXECVE msg=audit(1:2): argc=2 a0="id" a1="-u"') == "id -u"
     assert cmdline("no execve") == ""
+    assert WEB_UID.search('AUID="unset" UID="www-data" GID="www-data"')
+    assert not WEB_UID.search('AUID="murat" UID="murat" GID="murat" EUID="www-data"')
     assert ts("2026-12-06T00:42:24.581+0000") == t.replace(microsecond=581000)
     print("webshell-source selftest ok")
 
@@ -164,11 +170,16 @@ def main():
         "size": 1000, "sort": [{"timestamp": "asc"}],
         "_source": ["timestamp", "agent", "data.audit.exe", "full_log", "syscheck.path"],
         "query": {"bool": {"filter": [{"range": {"timestamp": rng}}], "should": [
-            {"term": {"rule.id": "119953"}},
+            {"terms": {"rule.id": CMD_RULES}},
             {"bool": {"filter": [{"term": {"rule.id": "119930"}}, {"terms": {
                 "syscheck.audit.effective_user.name": WEB_USERS}}]}}], "minimum_should_match": 1}}})
     hits = [h["_source"] for h in hits["hits"]["hits"]]
+    last = hits[-1]["timestamp"] if hits else since
+    hits = [h for h in hits if "syscheck" in h or WEB_UID.search(h.get("full_log", ""))]
     if not hits:
+        if last:
+            with open(STATE, "w") as f:
+                f.write(last)
         print("webshell-source: 0 web server user commands")
         return
     cmds = [(ts(h["timestamp"]), h["syscheck"]["path"], h["agent"]["id"], h["agent"]["name"], None)
@@ -196,7 +207,7 @@ def main():
     for e in events:
         send(e)
     with open(STATE, "w") as f:
-        f.write(hits[-1]["timestamp"])
+        f.write(last)
     print(f"webshell-source: {len(cmds)} commands, {len(events)} web requests paired")
 
 

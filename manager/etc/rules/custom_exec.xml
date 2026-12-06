@@ -7,7 +7,11 @@
        user maps to another host UID (e.g. alpine nginx = 101) is not covered.
        92600-92606: stock audit_detections rules (python exec lv0, ps aux / ls -aR / lscpu / scp
        lv6, all if_group audit) are tried before 80792 and claim those execs, so a webshell's
-       python or "ps aux" would never reach 80792's children. -->
+       python or "ps aux" would never reach 80792's children.
+       The level-12 detections below (119955-57, 119961, 119963) are also children of this rule:
+       a webshell's reverse shell was only "ran /usr/bin/bash -c" (the /dev/tcp argument is hex
+       and not decoded), now it is 119956. Lower ones (119950, 119959, 119965) are not: they
+       would lower a webshell command from 12. integrations/webshell-source pairs them too. -->
   <rule id="119953" level="12">
     <if_sid>80792, 92600, 92601, 92603, 92604, 92605, 92606</if_sid>
     <regex type="pcre2">UID="(www-data|nginx|apache|httpd|lighttpd)" GID=</regex>
@@ -33,7 +37,7 @@
        argument that has a space or quote, so each pattern is matched plain OR as uppercase hex
        ("/dev/tcp/" = 2F6465762F7463702F). Above the noise rules so no allowlist hides it. -->
   <rule id="119955" level="12">
-    <if_sid>80792</if_sid>
+    <if_sid>80792, 119953</if_sid>
     <field name="audit.exe" type="pcre2">/(nc|ncat|netcat)(\.[a-z]+)?$</field>
     <regex type="pcre2"> a\d+="(-e|-c|--exec|--sh-exec|--lua-exec)"</regex>
     <description>Netcat with command execution: $(audit.exe) (reverse/bind shell)</description>
@@ -44,7 +48,7 @@
   </rule>
 
   <rule id="119956" level="12">
-    <if_sid>80792</if_sid>
+    <if_sid>80792, 119953</if_sid>
     <regex type="pcre2"> a\d+=(?:"[^"]*/dev/(tcp|udp)/|[0-9A-F]*2F6465762F(746370|756470)2F)|socat.* a\d+=(?:"(?i:exec|system):|657865633A|73797374656D3A)</regex>
     <description>Reverse shell: /dev/tcp redirect or socat exec by $(audit.exe)</description>
     <mitre>
@@ -56,7 +60,7 @@
   <!-- Python reverse shell (python -c "import socket,pty..."): socket plus pty/dup2/subprocess
        in one argument, plain or auditd hex. Under 92600 (stock python rule, see 119953). -->
   <rule id="119963" level="12">
-    <if_sid>92600, 92601</if_sid>
+    <if_sid>92600, 92601, 119953</if_sid>
     <regex type="pcre2"> a\d+=(?:"(?=[^"]*socket)(?=[^"]*(pty|dup2|subprocess))|(?=[0-9A-F]*736F636B6574)(?=[0-9A-F]*(707479|64757032|73756270726F63657373)))</regex>
     <description>Python reverse shell: $(audit.exe) with socket + pty/dup2/subprocess</description>
     <mitre>
@@ -69,7 +73,7 @@
        namespace, host root or the docker socket mounted), or nsenter into PID 1's namespaces.
        The docker CLI is matched (compose/API calls are not exec'd with these args). -->
   <rule id="119957" level="12">
-    <if_sid>80792</if_sid>
+    <if_sid>80792, 119953</if_sid>
     <regex type="pcre2">exe="/usr/(local/)?s?bin/(docker|podman|nerdctl)" .* a\d+="(--privileged|--pid=host|(-v=|--volume=)?/:/[^"]*|[^"]*/docker\.sock:[^"]*)"|exe="/usr/(local/)?s?bin/nsenter" .* a\d+="(-t|--target)" a\d+="1"|exe="/usr/(local/)?s?bin/nsenter" .* a\d+="(-t1|--target=1)"</regex>
     <description>Container escape set-up: $(audit.exe) with host access ($(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3))</description>
     <mitre>
@@ -86,7 +90,7 @@
        ponytail: a wazuh-agent package upgrade stops the agent via systemctl too (one alert per
        upgrade); exclude by parent if upgrades get noisy. -->
   <rule id="119961" level="12">
-    <if_sid>80792</if_sid>
+    <if_sid>80792, 119953</if_sid>
     <regex type="pcre2">exe="/usr/(s?bin)/(truncate|shred|rm|unlink|ln)" .* a\d+="([^"]*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))"|exe="/usr/(s?bin)/(truncate|shred)" .* a\d+="/var/log/|exe="/usr/(s?bin)/systemctl" .* a\d+="(stop|disable|mask|kill(?!" a\d+="(-s|--signal)" a\d+="(SIG)?(HUP|USR1)"|" a\d+="(-s|--signal=)(SIG)?(HUP|USR1)"))" .*a\d+="(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?"</regex>
     <description>Defense evasion: $(audit.exe) $(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3) (logs/history wiped or security service stopped)</description>
     <mitre>

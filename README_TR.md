@@ -81,7 +81,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`; EICAR test hash'i içinde) → karantina active response |
 | 119941 / 119942 | Zararlı dosya ajanda karantinaya alındı / alınamadı (sebep: sistem dizini, hash değişti, symlink, dosya yok) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
-| 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12). Stok 92600–92606 (seviye 0 python exec, seviye 6 `ps aux`, `ls -aR`, `lscpu`, `scp`) exec'i 80792'den önce alsa da tetiklenir |
+| 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12). Stok 92600–92606 (seviye 0 python exec, seviye 6 `ps aux`, `ls -aR`, `lscpu`, `scp`) exec'i 80792'den önce alsa da tetiklenir. Web sunucusu kullanıcısının reverse shell'i, container kaçışı ya da log silmesi daha özel 119955–57 / 119961 / 119963 olarak gelir (bunlar 119953'ün de çocuğu, seviye aynı) |
 | 119955 / 119956 | Reverse shell (12): `-e`/`-c`/`--exec` ile netcat; `/dev/tcp` ya da `/dev/udp` yönlendirmesi, `socat exec:`/`system:` (argümanlar düz ya da auditd hex olarak aranır) |
 | 119957 | Container kaçışı hazırlığı (12): `--privileged`, `--pid=host`, host kökü (`-v /:/...`) ya da docker soketi bağlı `docker`/`podman`/`nerdctl`; `nsenter -t 1` |
 | 119958 | `/etc/shadow` ya da `gshadow`'u giriş/hesap yığını ve Wazuh dışında biri okudu (12, T1003.008; okuma izi `linux-audit.rules`'ta); 119962 (0) = bilinen okuyucular (sshd, sudo, cron, systemd, unix_chkpwd, passwd araçları, syscheck/SCA); 119967 (0) = her `apt install`'da okuyan debconf ve adduser (perl) |
