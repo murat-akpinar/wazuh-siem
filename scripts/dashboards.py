@@ -171,7 +171,7 @@ def build():
                 "rule.level >= 3",
                 ["agent.name", "data.srcip", "rule.level", "rule.description", "data.url",
                  "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
-                 "syscheck.path", "data.dstuser"])
+                 "data.webshell.cmdlines", "syscheck.path", "data.dstuser"])
     out["triage"] = dashboard("triage-overview", "SOC Triage",
                               [[(n1, 12), (n2, 12), (n3, 12), (n4, 12)], [(t1, 48)], [(t2, 48)],
                                [(t3, 24), (t4, 24)], [(t5, 48)]],
@@ -309,9 +309,11 @@ def build():
     h2 = table("hunt-ip-groups", "Hunt Source IPs outside web (web attacker doing more?)",
                ["data.srcip", "rule.level", "rule.description"],
                "data.srcip:* and not rule.groups:web", sizes=[20, 5, 3])
-    h3 = search("hunt-webshell", "Hunt Web server user commands (119953)", "rule.id:119953",
-                ["rule.level", "agent.name", "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
-                 "data.audit.cwd"])
+    # 119966/119968 carry the attacker IP and the decoded command line (119953 has neither)
+    h3 = search("hunt-webshell", "Hunt Webshell: web server user commands and uploads (119953, 119966, 119968)",
+                "rule.id:(119953 or 119966 or 119968)",
+                ["rule.level", "agent.name", "data.srcip", "data.webshell.url", "data.webshell.cmdlines",
+                 "data.webshell.files", "data.audit.exe", "data.audit.execve.a1"])
     dl = " or ".join(f"data.audit.exe:*/{x}" for x in
                      ("curl", "wget", "nc", "ncat", "socat", "base64", "python3", "perl", "scp"))
     h4 = search("hunt-download", "Hunt Download / tunnel / encode commands (all, incl. silenced)",
