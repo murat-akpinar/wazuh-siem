@@ -73,6 +73,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119941 / 119942 | Zararlı dosya ajanda karantinaya alındı / alınamadı (sebep: sistem dizini, hash değişti, symlink, dosya yok) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
 | 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12) |
+| 119965 | Geçici dizinden çalıştırma (10): `/tmp`, `/var/tmp` ya da `/dev/shm` içindeki bir program, ya da oradaki bir betiği çalıştıran yorumlayıcı (sh/bash/python/perl/php/node...), mutlak yolla ya da çalışma dizini oradayken göreli yolla. Saldırganlar indirdikleri yükü buraya koyar; sadece geçici dosyayı argüman alan komutlar (`rm`, `cat`) eşleşmez |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
 | 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
 | 119991 / 119992 | Container imajı (Trivy): kritik / yüksek CVE |

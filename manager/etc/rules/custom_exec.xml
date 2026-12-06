@@ -95,6 +95,22 @@
     </mitre>
   </rule>
 
+  <!-- Run from a world-writable temp dir: a binary there (exe=/tmp/x), or an interpreter given
+       a script there, absolute (bash /tmp/a.sh) or relative with cwd there (cd /tmp; sh a.sh).
+       Droppers stage payloads in /tmp, /var/tmp, /dev/shm. None in 2 days of real data
+       (2026-12-06); args that merely name a temp file (rm/cat/mktemp) don't match. Above the
+       noise rules: a dropped binary run under the agent's group must not be silenced.
+       Under 92600/92601 for python (stock rules claim python execs, see 119953). -->
+  <rule id="119965" level="10">
+    <if_sid>80792, 92600, 92601</if_sid>
+    <regex type="pcre2">exe="/(tmp|var/tmp|dev/shm)/|exe="/usr/(local/)?bin/(sh|bash|dash|zsh|ksh|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node)" .* a1="(/(tmp|var/tmp|dev/shm)/|(?!-)[^"/]+" .*cwd="/(tmp|var/tmp|dev/shm)")</regex>
+    <description>Ran from a temp dir: $(audit.exe) $(audit.execve.a1) (dropped payload?)</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1204.002</id>
+    </mitre>
+  </rule>
+
   <!-- Noise: commands run by the Wazuh agent itself (SCA, syscollector, <localfile> commands).
        Level 0 = no alert; the event stays in wazuh-archives-*. Must stay below 119950.
        NEVER widen this to auid=unset: webshell commands also arrive without auid. -->
