@@ -212,6 +212,7 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 
 | Dashboard | Time range | Contents |
 |---|---|---|
+| `SOC Triage` | 24 h, auto refresh 30 s | One board for the whole morning check: counters (offenses, level 12+, KEV, SIEM health failures; red above zero), 1. offenses, 2. what happened (level 10+: server, source IP, description with the URL/command), 3. source IPs and servers (click one to filter the board), 4. everything that IP/server did |
 | `SOC Overview` | 24 h, auto refresh 30 s | Start here: see the table below |
 | `MITRE ATT&CK` | 24 h | Tactics, techniques, tactics per agent, MITRE-tagged events |
 | `Authentication` | 24 h | Failed logins by source IP and by user, successful logins (user + source IP), auth events |

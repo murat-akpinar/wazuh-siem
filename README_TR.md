@@ -190,6 +190,7 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 
 | Pano | Zaman aralığı | İçerik |
 |---|---|---|
+| `SOC Triage` | 24 saat, 30 sn'de bir yenilenir | Sabah kontrolü tek panoda: sayaçlar (offense, seviye 12+, KEV, SIEM sağlık hatası; sıfırdan büyükse kırmızı), 1. offense'lar, 2. ne oldu (seviye 10+: sunucu, kaynak IP, URL/komut içeren açıklama), 3. kaynak IP'ler ve sunucular (birine tıkla, pano filtrelenir), 4. o IP'nin/sunucunun yaptığı her şey |
 | `SOC Overview` | 24 saat, 30 sn'de bir yenilenir | Başlangıç noktası: aşağıdaki tablo |
 | `MITRE ATT&CK` | 24 saat | Taktikler, teknikler, ajan başına taktikler, MITRE etiketli olaylar |
 | `Authentication` | 24 saat | Kaynak IP'ye ve kullanıcıya göre başarısız girişler, başarılı girişler (kullanıcı + kaynak IP), giriş olayları |

@@ -87,11 +87,24 @@ def bars(oid, title, q="", idx=ALERTS, split=None):
     return vis(oid, title, "histogram", params, aggs, q, idx)
 
 
+def metric(oid, title, label, q, idx=ALERTS):
+    """One big number (a count); colored red when it is above zero."""
+    params = {"addTooltip": True, "addLegend": False, "type": "metric", "metric": {
+        "percentageMode": False, "useRanges": False, "colorSchema": "Green to Red",
+        "metricColorMode": "Labels", "colorsRange": [{"from": 0, "to": 1}, {"from": 1, "to": 1e9}],
+        "labels": {"show": True}, "invertColors": False,
+        "style": {"bgFill": "#000", "bgColor": False, "labelColor": False, "subText": "",
+                  "fontSize": 48}}}
+    agg = dict(COUNT, params={"customLabel": label})
+    return vis(oid, title, "metric", params, [agg], q, idx)
+
+
 def dashboard(oid, title, rows, objs, patterns, time_from="now-24h", refresh=False):
     """rows: list of rows, each a list of (object, width); heights per object type."""
     panels, refs, y = [], [], 0
     for row in rows:
-        x, h = 0, max(15 if o["type"] == "search" else 13 for o, _ in row)
+        x, h = 0, max(15 if o["type"] == "search" else 7 if '"type": "metric"' in
+                      o["attributes"].get("visState", "") else 13 for o, _ in row)
         for o, w in row:
             n = str(len(panels))
             panels.append({"panelIndex": n, "gridData": {"x": x, "y": y, "w": w, "h": h, "i": n},
@@ -132,6 +145,35 @@ def build():
                            [[(live, 48)], [(off, 48)], [(anom, 48)], [(lv, 16), (ag, 16), (pr, 16)],
                             [(kev, 48)]],
                            [live, off, anom, kev, lv, ag, pr], [ALERTS, ARCHIVES], refresh=True)
+
+    # --- SOC Triage: bell -> what happened -> who/where, on one board. Click an IP or agent in any
+    # table to filter the whole board; the last panel then lists everything that entity did.
+    n1 = metric("tri-n-offenses", "Triage Offenses", "Offenses", "rule.groups:offense")
+    n2 = metric("tri-n-critical", "Triage Level 12+", "Level 12+ alerts",
+                "rule.level >= 12 and not rule.groups:offense")
+    n3 = metric("tri-n-kev", "Triage KEV", "KEV CVE alerts", "rule.id:(119970 or 119971 or 119972)")
+    n4 = metric("tri-n-health", "Triage SIEM health", "SIEM health failures",
+                "rule.id:(119916 or 119917 or 119964)")
+    t1 = search("tri-offenses", "Triage 1. Offenses (cases)", "rule.groups:offense",
+                ["data.offense.severity", "data.offense.entity", "data.offense.score",
+                 "data.offense.tactics", "rule.description"])
+    t2 = search("tri-what", "Triage 2. What happened (level 10+: who, from where, what)",
+                "rule.level >= 10 and not rule.groups:offense",
+                ["agent.name", "data.srcip", "rule.level", "rule.description"])
+    t3 = table("tri-by-ip", "Triage 3a. Source IPs (click to filter)",
+               ["data.srcip", "rule.description"], "data.srcip:* and rule.level >= 5",
+               sizes=[15, 5])
+    t4 = table("tri-by-agent", "Triage 3b. Servers (click to filter)",
+               ["agent.name", "rule.description"], "rule.level >= 7", sizes=[15, 5])
+    t5 = search("tri-everything", "Triage 4. Everything (filter by an IP or server first)",
+                "rule.level >= 3",
+                ["agent.name", "data.srcip", "rule.level", "rule.description", "data.url",
+                 "data.audit.exe", "data.audit.execve.a1", "data.audit.execve.a2",
+                 "syscheck.path", "data.dstuser"])
+    out["triage"] = dashboard("triage-overview", "SOC Triage",
+                              [[(n1, 12), (n2, 12), (n3, 12), (n4, 12)], [(t1, 48)], [(t2, 48)],
+                               [(t3, 24), (t4, 24)], [(t5, 48)]],
+                              [n1, n2, n3, n4, t1, t2, t3, t4, t5], [ALERTS], refresh=True)
 
     # --- MITRE ATT&CK: which attack stages are seen, on which agent
     q = "rule.mitre.id:*"
