@@ -6,6 +6,9 @@ that nothing else reports:
 - offense_db: the offense engine's SQLite DB is readable and passes quick_check.
 - anomaly_pipeline: a detector reported grade > 0.7 in the last 24 h but no 119920/119921
   alert exists (anomaly-check broken; happened 2026-12-05).
+- anomaly_stuck: 12 h after the detectors were started none of them is RUNNING (no model, no
+  results, and nothing else says so: seen 2026-12-06 on a fresh install, all four in INIT
+  with model checkpoint writes failing). One sparse detector staying in INIT is normal.
 - audit_silent: an agent still sends logs but no auditd event for 1 h, after sending them in
   the last 24 h (auditd stopped/killed: T1562.012). Routed to that agent (119917).
 - agent_down: an agent sent events in the last 24 h but nothing for 1 h (agent stopped,
@@ -31,11 +34,12 @@ OFFENSE_DB = "/var/ossec/var/project/offense.db"
 CANARY_MIN_AGE = 300   # seconds; a younger canary may still be in filebeat's queue
 
 
-def indexer(path, body):
+def indexer(path, body=None):
     url = os.environ["INDEXER_URL"].strip("\"'") + path
     auth = base64.b64encode(
         f"{os.environ['INDEXER_USERNAME']}:{os.environ['INDEXER_PASSWORD']}".encode()).decode()
-    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+    req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(),
+                                 method="GET" if body is None else "POST", headers={
         "Content-Type": "application/json", "Authorization": f"Basic {auth}"})
     ctx = ssl.create_default_context(
         cafile=os.environ.get("SSL_CERTIFICATE_AUTHORITIES", "/etc/ssl/root-ca.pem"))
@@ -112,6 +116,38 @@ def check_anomaly():
              "0 alerts 119920/119921 (anomaly-check broken)")
 
 
+STUCK_AFTER = 12 * 3600
+
+
+def stuck(detectors, now):
+    """detectors: [(name, enabled_time ms or None, state)] -> detail when none is RUNNING
+    although the earliest one was started STUCK_AFTER ago."""
+    started = [t for _, t, _ in detectors if t]
+    if not started or any(st == "RUNNING" for _, _, st in detectors):
+        return None
+    if now - min(started) / 1000 < STUCK_AFTER:
+        return None
+    hours = int((now - min(started) / 1000) // 3600)
+    return (f"no anomaly detector RUNNING {hours} h after start: "
+            + ", ".join(f"{n} {st}" for n, _, st in detectors))
+
+
+def check_anomaly_stuck():
+    r = indexer("/_plugins/_anomaly_detection/detectors/_search",
+                {"size": 50, "query": {"match_all": {}}})
+    dets = []
+    for h in r["hits"]["hits"]:
+        job = indexer(f"/_plugins/_anomaly_detection/detectors/{h['_id']}?job=true")
+        job = job.get("anomaly_detector_job") or {}
+        if not job.get("enabled"):
+            continue
+        prof = indexer(f"/_plugins/_anomaly_detection/detectors/{h['_id']}/_profile/state")
+        dets.append((h["_source"]["name"], job.get("enabled_time"), prof.get("state", "?")))
+    detail = stuck(dets, time.time())
+    if detail:
+        fail("anomaly_stuck", detail)
+
+
 def check_audit():
     q = lambda rng, audit: {"filter": {"bool": {"filter": [{"range": {"timestamp": {"gte": rng}}}]
                                                 + ([{"term": {"decoder.name": "auditd"}}] if audit else [])}}}
@@ -136,7 +172,8 @@ def main():
             state = json.load(f)
     now = time.time()
     checks = {"canary": lambda: check_canary(state, now), "offense_db": check_offense_db,
-              "anomaly_pipeline": check_anomaly, "audit_silent": check_audit}
+              "anomaly_pipeline": check_anomaly, "anomaly_stuck": check_anomaly_stuck,
+              "audit_silent": check_audit}
     for name, check in checks.items():
         try:
             check()
@@ -164,6 +201,12 @@ def selftest():
     assert got == [{"id": "002", "name": "h002"}], got
     down = list(down_agents([b("001", 50, 40, 900), b("003", 0, 0, 900), b("000", 0, 0, 0)]))
     assert down == [{"id": "003", "name": "h003"}], down
+    t0, h = 1_000_000_000_000, 3600
+    old = t0 / 1000 + 13 * h
+    assert stuck([("a", t0, "INIT"), ("b", t0, "INIT")], old).startswith("no anomaly detector RUNNING 13 h")
+    assert stuck([("a", t0, "RUNNING"), ("b", t0, "INIT")], old) is None   # one sparse one in INIT
+    assert stuck([("a", t0, "INIT")], t0 / 1000 + 6 * h) is None            # still learning
+    assert stuck([], old) is None
     print("siem-health selftest ok")
 
 
