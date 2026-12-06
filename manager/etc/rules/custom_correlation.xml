@@ -81,4 +81,17 @@
     </mitre>
   </rule>
 
+  <!-- integrations/webshell-source: the web request (with its source IP) that ran a web server
+       user's command (119953 has no IP). Level 12 with srcip: the offense engine scores the
+       attacker IP. ID from the command block (119950-69). -->
+  <rule id="119966" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="webshell.url">\.</field>
+    <field name="webshell.commands">\w</field>
+    <description>Webshell: $(srcip) requested $(webshell.url) on $(webshell.agent), which ran $(webshell.commands) (candidate source)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+  </rule>
+
 </group>
