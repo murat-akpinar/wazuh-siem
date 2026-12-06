@@ -116,7 +116,15 @@ def selftest():
     print("kev-check selftest ok")
 
 
+STATE = "/var/ossec/var/project/kev-check.last"  # touched after each run that sent its hits
+MIN_GAP = 20 * 3600  # run_on_start re-sent every hit on each manager restart (8x on 2026-12-06,
+                     # and once more every night after the backup restart): daily is enough
+
+
 def main():
+    if os.path.exists(STATE) and time.time() - os.path.getmtime(STATE) < MIN_GAP:
+        print("kev-check: ran less than 20 h ago, skipped")
+        return
     kev = kev_catalog()
     n = 0
     # ponytail: re-alerts every (agent, CVE) on each daily run; add a "seen" store if the
@@ -124,6 +132,8 @@ def main():
     for ev in events(kev, query_inventory(kev), exposed_agents()):
         send(ev)
         n += 1
+    with open(STATE, "w"):
+        pass
     print(f"kev-check: {len(kev)} KEV CVEs, {n} agent/CVE hits sent")
 
 
