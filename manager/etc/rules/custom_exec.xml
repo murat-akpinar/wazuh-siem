@@ -11,7 +11,7 @@
   <rule id="119953" level="12">
     <if_sid>80792, 92600, 92601, 92603, 92604, 92605, 92606</if_sid>
     <regex type="pcre2">UID="(www-data|nginx|apache|httpd|lighttpd)" GID=</regex>
-    <description>Web server user ran $(audit.exe): possible webshell / RCE</description>
+    <description>Web server user ran $(audit.exe) $(audit.execve.a1) $(audit.execve.a2) $(audit.execve.a3): possible webshell / RCE</description>
     <mitre>
       <id>T1505.003</id>
       <id>T1059.004</id>

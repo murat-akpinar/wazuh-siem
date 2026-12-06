@@ -60,32 +60,52 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119901–119903 | Offense (orta / yüksek / kritik) |
 | 119910 | SSH brute force sonrası başarılı giriş |
 | 119911 | Kara listedeki IP'den başarılı giriş (`lists/blocklist-ip`) |
-| 119912 | Kara listedeki IP'den web isteği |
+| 119912 | Kara listedeki IP'den web isteği. `lists/blocklist-ip` 6 saatte bir `integrations/blocklist-update` ile yenilenir (blocklist.de saldırganları, Spamhaus DROP, abuse.ch Feodo C2; ~35 bin anahtar), restart yok, ruleset reload. Kendi satırlarını `ip:herhangi-not` (bir /24 için `a.b.c.:not`) olarak ekle; değeri `feed:` ile başlayan satırlar her çalışmada yenilenir |
 | 119913 | Aynı IP'den başarılı web saldırısından (31106) sonra 10 dk içinde başarılı giriş |
 | 119914 | Son 30 günde herhangi bir sunucuya saldırmış (web saldırısı, tarama, başarısız giriş) IP'den başarılı giriş; `integrations/slow-correlation`, saatlik |
+| 119915 / 119916 / 119917 | SIEM öz denetimi, `integrations/siem-health` saatlik: canary (3) bir sonraki çalışmaya kadar `wazuh-alerts-*`'e ulaşmalı; başarısız her denetim (12): canary yok, offense DB bozuk, anomali sonucu var ama 119920/119921 alarmı yok; 119917 (12, ajana yönlendirilir): ajan başka log gönderirken auditd 1 saattir sessiz; 119964 (12, ajana yönlendirilir): son 24 saatte raporlayan ajan 1 saattir hiçbir şey göndermedi (durduruldu, öldürüldü ya da bağlantısı kesildi; kendi `systemctl stop`'u hiç gelmez) |
+| 119918 / 119919 | Yayılma (`integrations/ueba-check`): kaynak IP'si izlenen başka bir sunucunun kendi adresi olan giriş (syscollector ağ envanteri, container köprüleri hariç) (5); kaynak sunucu son 24 saatte offense ya da seviye ≥ 12 alarm üretmiş (13, ele geçirilmiş sunucudan pivot) |
 | 119920 / 119921 | Sunucuda anomali (detektör puanı > 0,7 / ≥ 0,9), `integrations/anomaly-check`'ten |
 | 119922 / 119923 / 119924 | Kullanıcının son 30 gününe göre olağandışı uzak giriş (`integrations/ueba-check`): yeni host ya da saat (5) / yeni kaynak IP (8, offense'a girer) / yeni IP + başka bir sapma (10) |
 | 119930 | Web dizinine script dosyası eklendi (webshell) |
-| 119931 | `authorized_keys` değişti (kalıcılık) |
+| 119931 | `authorized_keys` değişti (kalıcılık); `/root/.ssh` ve her `/home/*/.ssh` `report_changes` ile izlenir, alarm eklenen anahtarı gösterir |
 | 119932 | `hosts` dosyası değişti |
-| 119933 | `/usr/bin` veya `/usr/sbin`'e paket yöneticisi dışında dosya eklendi/değişti (whodata süreci ≠ dpkg/rpm/dnf) |
+| 119933 | `/usr/bin`, `/usr/sbin`, `/usr/local/bin` ya da `/usr/local/sbin`'e paket yöneticisi dışında dosya eklendi/değişti (whodata süreci ≠ dpkg/rpm/dnf) |
+| 119934 | `/etc/ld.so.preload` yazıldı (13, kütüphane preload rootkit'i) |
+| 119935 | sudoers / `sudoers.d` paket yöneticisi dışında değişti (12) |
+| 119936 | `/etc/passwd`, `shadow`, `group`, `gshadow` hesap aracı (`useradd`, `passwd`...) ya da paket yöneticisi dışında doğrudan yazıldı (12) |
+| 119937 | Cron (`/etc/cron*`, `/var/spool/cron`) ya da `/etc/systemd/system`'deki systemd birimi paket yöneticisi dışında yazıldı (10) |
+| 119938 | PAM (`/etc/pam.d`) ya da giriş kabuğu ayarı (`profile`, `profile.d`, `bashrc`, `environment`) değişti (10) |
+| 119939 | Fidye yazılımı tuzağı (`agent-setup/decoy-files`, `/home`, `/srv`, `/root/.wazuh-decoy`) değişti, silindi ya da eklendi (13); 119943 (0) ajanın onlara ilk bakışını gizler |
+| 119944 | İzlenen dizinde fidye yazılımı çıktısı: fidye notu (`HOW_TO_DECRYPT*`, `*restore_files*`, `_readme.txt`...) ya da bilinen fidye uzantısı (`.locky`, `.lockbit`, `.encrypted`...) (13). `/home` verisinin toplu şifrelenmesi sadece tuzaklarla görülür |
 | 119940 | Bilinen zararlı dosya hash'i (`lists/malware-hashes`; EICAR test hash'i içinde) → karantina active response |
 | 119941 / 119942 | Zararlı dosya ajanda karantinaya alındı / alınamadı (sebep: sistem dizini, hash değişti, symlink, dosya yok) |
 | 119950 | base64 çalıştırıldı (gizlenmiş komut) |
-| 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12) |
+| 119953 | Web sunucusu kullanıcısı (`www-data`/`nginx`/`apache`) program çalıştırdı: webshell / RCE (seviye 12). Stok 92600–92606 (seviye 0 python exec, seviye 6 `ps aux`, `ls -aR`, `lscpu`, `scp`) exec'i 80792'den önce alsa da tetiklenir |
+| 119955 / 119956 | Reverse shell (12): `-e`/`-c`/`--exec` ile netcat; `/dev/tcp` ya da `/dev/udp` yönlendirmesi, `socat exec:`/`system:` (argümanlar düz ya da auditd hex olarak aranır) |
+| 119957 | Container kaçışı hazırlığı (12): `--privileged`, `--pid=host`, host kökü (`-v /:/...`) ya da docker soketi bağlı `docker`/`podman`/`nerdctl`; `nsenter -t 1` |
+| 119958 | `/etc/shadow` ya da `gshadow`'u giriş/hesap yığını ve Wazuh dışında biri okudu (12, T1003.008; okuma izi `linux-audit.rules`'ta); 119962 (0) = bilinen okuyucular (sshd, sudo, cron, systemd, unix_chkpwd, passwd araçları, syscheck/SCA); 119967 (0) = her `apt install`'da okuyan debconf ve adduser (perl) |
+| 119959 / 119960 | Keşif patlaması: aynı uid'den 60 sn içinde 4 keşif komutu, sonuncusu öncekilerden farklı bir araç (`whoami`, `hostname`, `ip`, `ss`, `netstat`, `getent`, `getcap`, `crontab`...) (10). `id`/`uname`/`env`/`find` sayılmaz: Ubuntu'nun MOTD'si her SSH girişinde çalıştırır |
+| 119961 | Savunma atlatma (12): kabuk geçmişi bir programla silindi (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), `/var/log`'taki güncel loglar kesildi/silindi, `auditd`, `rsyslog`, `systemd-journald` `systemctl` ile durduruldu/kapatıldı/maskelendi/öldürüldü (logrotate'in `kill -s HUP`'ı hariç). `history -c` / `unset HISTFILE` kabuk iç komutu, auditd görmez; RHEL'in eski `service auditd stop`'u systemctl'i atlar, sadece 119917 görür (1 saat sonra) |
+| 119963 | Python reverse shell (12): `socket` ile `pty`/`dup2`/`subprocess` aynı argümanda (düz ya da auditd hex) |
 | 119965 | Geçici dizinden çalıştırma (10): `/tmp`, `/var/tmp` ya da `/dev/shm` içindeki bir program, ya da oradaki bir betiği çalıştıran yorumlayıcı (sh/bash/python/perl/php/node...), mutlak yolla ya da çalışma dizini oradayken göreli yolla. Saldırganlar indirdikleri yükü buraya koyar; sadece geçici dosyayı argüman alan komutlar (`rm`, `cat`) eşleşmez |
-| 119966 | Webshell kaynağı (12): web sunucusu kullanıcısının komutunu çalıştıran web isteği (119953'te IP yok). `integrations/webshell-source` (5 dakikada bir) her 119953'ü aynı sunucuda 10 saniye içindeki web istekleriyle eşleştirir (önce betik URL'si, sonra komutu içeren URL) ve kaynak IP ile URL'yi bildirir; saldırgan IP panolarda görünür ve offense alır. Sınır: nginx isteği bitince loglar, webshell'den başlatılan reverse shell ya da uzun komut eşleşmez (açık kalan isteği 119987 yakalar) |
+| 119966 | Webshell kaynağı (12): web sunucusu kullanıcısının komutunu çalıştıran web isteği (119953'te IP yok). `integrations/webshell-source` (5 dakikada bir) her 119953'ü aynı sunucuda 10 saniye içindeki web istekleriyle eşleştirir (önce betik URL'si, sonra komutu içeren URL) ve kaynak IP'yi, URL'yi ve komut satırını bildirir (ham audit kaydından çözülür: auditd `sh -c -- 'komut'`'u hex yazar, stok decoder atar; komut metni sadece burada görünür); saldırgan IP panolarda görünür ve offense alır. Sınır: nginx isteği bitince loglar, webshell'den başlatılan reverse shell ya da uzun komut eşleşmez (açık kalan isteği 119987 yakalar) |
+| 119968 | Webshell yükleme (13): aynı entegrasyon, web sunucusu kullanıcısının web köküne yazdığı betiği (whodata kullanıcısı `www-data`... olan 119930: formdan yükleme, IP yok) onu taşıyan istekle eşleştirir |
 | 119951–119952 | Seviye 0: Wazuh ajanının kendi komutları (gürültü; arşivde kalır) |
+| 119954 | Seviye 0: docker'ın veth'i promiscuous modda (her container açılışında 80710); gerçek ağ kartı hâlâ alarm verir |
 | 119970 / 119971 | Ajandaki CVE CISA KEV'de (aktif istismar) / fidye yazılımında da kullanılıyor |
+| 119972 | Aynısı, `internet-facing` grubundaki bir ajanda (seviye 14). İnternetten erişilen sunucuları gruba ekle: `agent_groups -a -i <id> -g internet-facing` (işletim sistemi grubunun yanına) |
 | 119991 / 119992 | Container imajı (Trivy): kritik / yüksek CVE |
 | 119993 | Container imajındaki CVE CISA KEV'de (seviye 13) |
-| 119980–119986 | Web isteğinin URL'sinde saldırı: reverse shell, komut enjeksiyonu, Log4Shell, base64 ile gizlenmiş komut, PHP wrapper / dosya dahil etme, bulut metadata SSRF, `/etc/passwd` gibi dosya okuma. Sadece URL: POST gövdesi access log'da yok |
+| 119980–119986 | Web isteğinin URL'sinde saldırı: reverse shell, komut enjeksiyonu, Log4Shell (User-Agent / Referer'da da), base64 ile gizlenmiş komut, PHP wrapper / dosya dahil etme, bulut metadata SSRF, `/etc/passwd` gibi dosya okuma. Sadece URL: POST gövdesi access log'da yok |
 | 119987 / 119988 | 5 dakikadan uzun açık kalan web isteği (HTTP tüneli: suo5, reGeorg) / 10 MB üstü istek. Aşağıdaki nginx log satırı gerekir |
+| 119989 | Stok 31103'ün kaçırdığı SQL enjeksiyonu yoklaması (7): parametre değerinden sonra tırnak, boolean/yorum kuyruğu, `sleep()`/`benchmark`/`waitfor delay` |
+| 119925 | Gizli / ayar dosyası yoklaması (6): `.env`, `.git/`, `.aws/`, Spring actuator, `phpunit eval-stdin.php`... İnternetteki her tarayıcı gönderir, offense bonusunun altında kalır |
 
 Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçildi.
 
 ### Diğer
-- **Komut izleme:** `agent-setup/linux-audit.rules` her `execve`'yi auditd ile kaydeder; 119950 gibi kurallar buna dayanır.
+- **Komut izleme:** `agent-setup/linux-audit.rules` her `execve`/`execveat`'i auditd ile kaydeder; 119950 gibi kurallar buna dayanır.
 - **Ajan grupları:** `linux` / `windows` grup ayarları `manager/etc/shared/` altında, repodan dağıtılır.
 - **Arşiv:** tüm olaylar `wazuh-archives-*`'e gider; seviye 0 kuralların susturduğu her şey aranabilir kalır.
 - **CISA KEV:** `manager/integrations/kev-check` günde bir zafiyet envanterini KEV ile eşleştirir, ajan/CVE başına alarm üretir (4.14 ilk tam taramada alarm üretmiyor).

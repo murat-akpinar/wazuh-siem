@@ -1,0 +1,1 @@
+{"srcip": "192.168.1.131", "webshell": {"agent": "ubuntu", "url": "/upload.php", "request_time": "2026-12-06T01:20:05+00:00", "files": "/var/www/lab/uploads/shell.php"}}

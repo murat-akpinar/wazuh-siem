@@ -81,6 +81,22 @@
     </mitre>
   </rule>
 
+  <!-- SSH attempt that ended before authentication (no accepted key): key-only brute force, or
+       a compromised server trying its stolen/missing keys on the next one (webshell -> ssh,
+       seen 2026-12-06: repo got only a level-0 5722 with no IP). Level 5 like 5710; in
+       authentication_failed so the stock frequency rules and the Auth dashboard count it.
+       ID from the command block (119950-69): the correlation block is full. -->
+  <rule id="119969" level="5">
+    <if_sid>5722</if_sid>
+    <match>Connection closed by authenticating user |Connection closed by invalid user </match>
+    <description>sshd: $(dstuser) from $(srcip) gave up before authenticating (no accepted key)</description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1021.004</id>
+    </mitre>
+    <group>authentication_failed,</group>
+  </rule>
+
   <!-- integrations/webshell-source: the web request (with its source IP) that ran a web server
        user's command (119953 has no IP). Level 12 with srcip: the offense engine scores the
        attacker IP. ID from the command block (119950-69). -->
@@ -88,9 +104,22 @@
     <decoded_as>json</decoded_as>
     <field name="webshell.url">\.</field>
     <field name="webshell.commands">\w</field>
-    <description>Webshell: $(srcip) requested $(webshell.url) on $(webshell.agent), which ran $(webshell.commands) (candidate source)</description>
+    <description>Webshell: $(srcip) requested $(webshell.url) on $(webshell.agent), which ran: $(webshell.cmdlines) (candidate source)</description>
     <mitre>
       <id>T1505.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Same integration: a script the web server user wrote into the web root (119930, no IP:
+       an upload through a form) paired with the request that carried it. -->
+  <rule id="119968" level="13">
+    <decoded_as>json</decoded_as>
+    <field name="webshell.url">\.</field>
+    <field name="webshell.files">\w</field>
+    <description>Webshell upload: $(srcip) sent $(webshell.url) on $(webshell.agent), which wrote $(webshell.files) (candidate source)</description>
+    <mitre>
+      <id>T1505.003</id>
+      <id>T1105</id>
     </mitre>
   </rule>
 

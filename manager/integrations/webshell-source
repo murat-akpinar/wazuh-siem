@@ -1,10 +1,14 @@
 #!/var/ossec/framework/python/bin/python3
 """Webshell source: a command run by the web server user (119953) carries no IP; the web
-request that ran it does. For every 119953 the web requests on the same agent within
+request that ran it does. Same for a script the web server user wrote into the web root (119930,
+an upload through a form). For every one of them the web requests on the same agent within
 +-WINDOW s (wazuh-archives-*, level 0 included) are ranked: script URL (.php/.jsp/...) first,
 then a URL that names the command (shell.php?c=id), then the nearest in time. The best one
-becomes an event with that request's srcip (rule 119966), one per web request, so the IP
-shows up in the dashboards and the offense engine scores the attacker IP.
+becomes an event with that request's srcip (rule 119966 commands, 119968 upload), one per web
+request, so the IP shows up in the dashboards and the offense engine scores the attacker IP.
+The command line is decoded from the raw audit record: PHP's system() runs sh -c -- 'cmd' and
+auditd hex-encodes an argument with a space, which the stock decoder drops (a3 is missing), so
+without this the analyst never sees what ran.
 ponytail: nginx logs a request when it ENDS: a reverse shell or long command started through
 the webshell keeps the request open, its line arrives outside the window and is not paired
 (119987, request held open 5+ min, covers that case). On a busy site an unrelated script
@@ -29,6 +33,9 @@ WINDOW = 10                       # seconds around the command; both arrive in o
 LAG = timedelta(seconds=60)       # let the web line reach the indexer before pairing
 LOOKBACK = timedelta(minutes=20)  # first run / lost state
 SCRIPT = re.compile(r"\.(php\d?|phtml|phar|jspx?|aspx?|ashx|cgi|pl|py)(\?|$)", re.I)
+WEB_USERS = ["www-data", "nginx", "apache", "httpd", "lighttpd"]   # same list as rule 119953
+EXECVE = re.compile(r"type=EXECVE msg=\S+ argc=\d+ (.*?)(?= type=|\x1d|$)")
+ARG = re.compile(r'a\d+=(?:"([^"]*)"|([0-9A-F]+))')
 
 
 def indexer(path, body):
@@ -47,8 +54,22 @@ def ts(s):
     return datetime.strptime(s[:23], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=timezone.utc)
 
 
+def cmdline(full_log):
+    """The command line of an auditd EXECVE record; hex arguments decoded."""
+    m = EXECVE.search(full_log or "")
+    if not m:
+        return ""
+    args = []
+    for plain, hexa in ARG.findall(m.group(1)):
+        if plain or not hexa:
+            args.append(plain)
+        else:
+            args.append(bytes.fromhex(hexa).decode("utf-8", "replace").replace("\0", " "))
+    return " ".join(args)
+
+
 def best(cmd, reqs):
-    """cmd: (datetime, exe); reqs: [(datetime, srcip, url, id)] -> the most likely request."""
+    """cmd: (datetime, exe or file); reqs: [(datetime, srcip, url, id)] -> the likeliest request."""
     t, exe = cmd
     name = exe.rsplit("/", 1)[-1]
     near = [r for r in reqs if abs((r[0] - t).total_seconds()) <= WINDOW and r[1] not in ("", "-")]
@@ -59,19 +80,30 @@ def best(cmd, reqs):
 
 
 def pair(cmds, reqs):
-    """cmds: [(datetime, exe, agent id, agent name)] -> one event per web request."""
+    """cmds: [(datetime, exe or file, agent id, agent name, command line or None for a file)]
+    -> one event per web request and kind (commands / files)."""
     out = {}
-    for t, exe, aid, agent in cmds:
+    for t, exe, aid, agent, line in cmds:
         r = best((t, exe), reqs.get(aid, []))
         if not r:
             continue
-        e = out.setdefault(r[3], {"_agent": {"id": aid, "name": agent}, "srcip": r[1], "webshell": {
-            "agent": agent, "url": r[2][:300], "request_time": r[0].isoformat(), "commands": []}})
-        name = exe.rsplit("/", 1)[-1]
-        if name not in e["webshell"]["commands"]:
-            e["webshell"]["commands"].append(name)
+        kind = "files" if line is None else "commands"
+        e = out.setdefault((r[3], kind), {"_agent": {"id": aid, "name": agent}, "srcip": r[1],
+                                          "webshell": {"agent": agent, "url": r[2][:300],
+                                                       "request_time": r[0].isoformat(), kind: []}})
+        w = e["webshell"]
+        item = exe if line is None else exe.rsplit("/", 1)[-1]
+        if item not in w[kind]:
+            w[kind].append(item)
+        if line and line not in w.setdefault("cmdlines", []):
+            w["cmdlines"].append(line)
     for e in out.values():
-        e["webshell"]["commands"] = ", ".join(e["webshell"]["commands"])
+        w = e["webshell"]
+        for k in ("commands", "files"):
+            if k in w:
+                w[k] = ", ".join(w[k])
+        if "cmdlines" in w:
+            w["cmdlines"] = " ; ".join(w["cmdlines"])[:1000]
     return list(out.values())
 
 
@@ -95,13 +127,28 @@ def selftest():
     assert best((t + 2 * s, "/usr/bin/whoami"), reqs["003"])[3] == "d"      # command in the URL
     assert best((t + s, "/usr/bin/dash"), reqs["003"])[3] in ("b", "d")     # script beats nearer css
     assert best((t - 60 * s, "/usr/bin/id"), reqs["003"]) is None
-    ev = pair([(t, "/usr/bin/dash", "003", "ubuntu"), (t, "/usr/bin/id", "003", "ubuntu"),
-               (t + 2 * s, "/usr/bin/whoami", "003", "ubuntu"), (t, "/usr/bin/id", "002", "repo")], reqs)
+    ev = pair([(t, "/usr/bin/dash", "003", "ubuntu", "sh -c -- id"), (t, "/usr/bin/id", "003", "ubuntu", "id"),
+               (t + 2 * s, "/usr/bin/whoami", "003", "ubuntu", "whoami"),
+               (t, "/usr/bin/id", "002", "repo", "id")], reqs)
     ev = sorted(ev, key=lambda e: e["webshell"]["url"])
     assert len(ev) == 2, ev                                                  # repo: no web request
     assert ev[0]["srcip"] == "192.168.1.131" and ev[0]["webshell"]["commands"] == "dash, id", ev
     assert ev[0]["_agent"] == {"id": "003", "name": "ubuntu"}, ev
+    assert ev[0]["webshell"]["cmdlines"] == "sh -c -- id ; id", ev
     assert ev[1]["webshell"]["url"].endswith("c=whoami") and ev[1]["webshell"]["commands"] == "whoami"
+    # upload: the file the web server user wrote pairs with the form post, as its own event
+    up = {"003": [(t, "192.168.1.131", "/upload.php", "u"), (t + s, "10.0.0.7", "/a.css", "c")]}
+    ev = pair([(t + s, "/var/www/lab/uploads/shell.php", "003", "ubuntu", None),
+               (t + s, "/usr/bin/id", "003", "ubuntu", "id")], up)
+    f = [e for e in ev if "files" in e["webshell"]]
+    assert len(ev) == 2 and f[0]["srcip"] == "192.168.1.131", ev
+    assert f[0]["webshell"]["files"] == "/var/www/lab/uploads/shell.php" and "commands" not in f[0]["webshell"]
+    # sh -c -- 'cat /etc/passwd' as auditd writes it (a3 hex) and a plain one
+    raw = ('type=SYSCALL msg=audit(1.2:3): exe="/usr/bin/dash" \x1dtype=EXECVE msg=audit(1.2:3): '
+           'argc=4 a0="sh" a1="-c" a2="--" a3=636174202F6574632F706173737764 type=CWD msg=x')
+    assert cmdline(raw) == "sh -c -- cat /etc/passwd", cmdline(raw)
+    assert cmdline('type=EXECVE msg=audit(1:2): argc=2 a0="id" a1="-u"') == "id -u"
+    assert cmdline("no execve") == ""
     assert ts("2026-12-06T00:42:24.581+0000") == t.replace(microsecond=581000)
     print("webshell-source selftest ok")
 
@@ -114,14 +161,21 @@ def main():
     now = datetime.now(timezone.utc)
     rng = {"gt": since or (now - LOOKBACK).isoformat(), "lte": (now - LAG).isoformat()}
     hits = indexer("/wazuh-alerts-*/_search", {
-        "size": 1000, "sort": [{"timestamp": "asc"}], "_source": ["timestamp", "agent", "data.audit.exe"],
-        "query": {"bool": {"filter": [{"term": {"rule.id": "119953"}}, {"range": {"timestamp": rng}}]}}})
+        "size": 1000, "sort": [{"timestamp": "asc"}],
+        "_source": ["timestamp", "agent", "data.audit.exe", "full_log", "syscheck.path"],
+        "query": {"bool": {"filter": [{"range": {"timestamp": rng}}], "should": [
+            {"term": {"rule.id": "119953"}},
+            {"bool": {"filter": [{"term": {"rule.id": "119930"}}, {"terms": {
+                "syscheck.audit.effective_user.name": WEB_USERS}}]}}], "minimum_should_match": 1}}})
     hits = [h["_source"] for h in hits["hits"]["hits"]]
     if not hits:
         print("webshell-source: 0 web server user commands")
         return
-    cmds = [(ts(h["timestamp"]), h.get("data", {}).get("audit", {}).get("exe", ""),
-             h["agent"]["id"], h["agent"]["name"]) for h in hits]
+    cmds = [(ts(h["timestamp"]), h["syscheck"]["path"], h["agent"]["id"], h["agent"]["name"], None)
+            if "syscheck" in h else
+            (ts(h["timestamp"]), h.get("data", {}).get("audit", {}).get("exe", ""),
+             h["agent"]["id"], h["agent"]["name"], cmdline(h.get("full_log")))
+            for h in hits]
     w = timedelta(seconds=WINDOW)
     # ponytail: one query per run over the whole span; a long webshell session (>10000 web
     # requests on these agents in that span) would need search_after

@@ -1,0 +1,10 @@
+<!-- sshd gives up before a password: the client offered no accepted key (BatchMode ssh from a
+     webshell, key-only brute force). Stock has no child decoder for it (only "sshd"), so the
+     source IP and user were lost and 5722 (level 0) swallowed it. New name, not a sibling of a
+     stock decoder (same-name siblings broke the web chain, see CLAUDE.md). -->
+<decoder name="sshd-closed-auth">
+  <parent>sshd</parent>
+  <prematch type="pcre2">^Connection closed by (?:authenticating|invalid) user </prematch>
+  <regex type="pcre2">user (\S+) (\S+) port (\d+)</regex>
+  <order>user, srcip, srcport</order>
+</decoder>

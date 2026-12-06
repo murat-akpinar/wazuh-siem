@@ -68,9 +68,9 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119922 / 119923 / 119924 | Unusual remote login vs. the user's last 30 days (`integrations/ueba-check`): new host or hour (5) / new source IP (8, feeds offense) / new IP plus another deviation (10) |
 | 119930 | Script file added to a web directory (webshell) |
-| 119931 | `authorized_keys` changed (persistence) |
+| 119931 | `authorized_keys` changed (persistence); `/root/.ssh` and every `/home/*/.ssh` are watched with `report_changes`, so the alert shows the key that was added |
 | 119932 | `hosts` file changed |
-| 119933 | Binary in `/usr/bin` or `/usr/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |
+| 119933 | Binary in `/usr/bin`, `/usr/sbin`, `/usr/local/bin` or `/usr/local/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |
 | 119934 | `/etc/ld.so.preload` written (13, library preload rootkit) |
 | 119935 | sudoers / `sudoers.d` changed, not by the package manager (12) |
 | 119936 | `/etc/passwd`, `shadow`, `group`, `gshadow` written directly, not by an account tool (`useradd`, `passwd`...) or the package manager (12) |
@@ -84,24 +84,28 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119953 | Web server user (`www-data`/`nginx`/`apache`) ran a program: webshell / RCE (level 12). Also when stock 92600–92606 (python exec at level 0, `ps aux`, `ls -aR`, `lscpu`, `scp` at level 6) claim the exec before 80792 |
 | 119955 / 119956 | Reverse shell (12): netcat with `-e`/`-c`/`--exec`; `/dev/tcp` or `/dev/udp` redirect, `socat exec:`/`system:` (args matched plain or as auditd hex) |
 | 119957 | Container escape set-up (12): `docker`/`podman`/`nerdctl` with `--privileged`, `--pid=host`, host root (`-v /:/...`) or the docker socket mounted; `nsenter -t 1` |
-| 119958 | `/etc/shadow` or `gshadow` read by anything but the login/account stack or Wazuh itself (12, T1003.008; read watch in `linux-audit.rules`); 119962 (0) = known readers (sshd, sudo, cron, systemd, unix_chkpwd, passwd tools, syscheck/SCA) |
+| 119958 | `/etc/shadow` or `gshadow` read by anything but the login/account stack or Wazuh itself (12, T1003.008; read watch in `linux-audit.rules`); 119962 (0) = known readers (sshd, sudo, cron, systemd, unix_chkpwd, passwd tools, syscheck/SCA); 119967 (0) = debconf and adduser (perl) reading it during every `apt install` |
 | 119959 / 119960 | Discovery burst: 4 recon commands, the last one a different tool than the earlier ones (`whoami`, `hostname`, `ip`, `ss`, `netstat`, `getent`, `getcap`, `crontab`...) by the same uid in 60 s (10). `id`/`uname`/`env`/`find` are not counted: Ubuntu's MOTD runs them at every SSH login |
-| 119961 | Defense evasion (12): shell history wiped through a program (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), current logs in `/var/log` truncated/shredded/removed, `systemctl` stop/disable/mask of `auditd`, `rsyslog`, `systemd-journald`. `history -c` / `unset HISTFILE` are shell builtins and invisible to auditd; RHEL's legacy `service auditd stop` bypasses systemctl, only 119917 sees it (after 1 h) |
+| 119961 | Defense evasion (12): shell history wiped through a program (`ln -sf /dev/null ~/.bash_history`, `rm`/`truncate`/`shred`), current logs in `/var/log` truncated/shredded/removed, `systemctl` stop/disable/mask/kill of `auditd`, `rsyslog`, `systemd-journald` (not logrotate's `kill -s HUP`). `history -c` / `unset HISTFILE` are shell builtins and invisible to auditd; RHEL's legacy `service auditd stop` bypasses systemctl, only 119917 sees it (after 1 h) |
 | 119963 | Python reverse shell (12): one argument with `socket` and `pty`/`dup2`/`subprocess` (plain or auditd hex) |
 | 119965 | Ran from a temp dir (10): a binary in `/tmp`, `/var/tmp` or `/dev/shm`, or an interpreter (sh/bash/python/perl/php/node...) given a script there, absolute or relative with the working directory there. Dropped payloads are staged there; args that only name a temp file (`rm`, `cat`) don't match |
-| 119966 | Webshell source (12): the web request that ran a web server user's command (119953 carries no IP). `integrations/webshell-source` (every 5 min) pairs each 119953 with the web requests on the same server within 10 s (script URL first, then a URL naming the command) and reports the source IP and URL, so the attacker IP appears in the dashboards and gets an offense. Limit: nginx logs a request when it ends, so a reverse shell or long command started through the webshell is not paired (119987 covers a request held open) |
+| 119966 | Webshell source (12): the web request that ran a web server user's command (119953 carries no IP). `integrations/webshell-source` (every 5 min) pairs each 119953 with the web requests on the same server within 10 s (script URL first, then a URL naming the command) and reports the source IP, the URL and the command line (decoded from the raw audit record: auditd hex-encodes `sh -c -- 'cmd'` and the stock decoder drops it, so this is the only place the command text appears), so the attacker IP appears in the dashboards and gets an offense. Limit: nginx logs a request when it ends, so a reverse shell or long command started through the webshell is not paired (119987 covers a request held open) |
+| 119968 | Webshell upload (13): the same integration pairs a script the web server user wrote into the web root (119930 with whodata user `www-data`...: an upload through a form, no IP) with the request that carried it |
 | 119951–119952 | Level 0: the Wazuh agent's own commands (noise; kept in archives) |
+| 119954 | Level 0: docker's veth in promiscuous mode (80710 on every container start); a real NIC still alerts |
 | 119970 / 119971 | CVE on the agent is in CISA KEV (actively exploited) / also used by ransomware |
 | 119972 | Same, on an agent in the `internet-facing` group (level 14). Add servers reachable from the internet to it: `agent_groups -a -i <id> -g internet-facing` (next to their OS group) |
 | 119991 / 119992 | Container image (Trivy): critical / high CVE |
 | 119993 | Container image CVE is in CISA KEV (level 13) |
-| 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell, base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |
+| 119980–119986 | Attack in a web request URL: reverse shell, command injection, Log4Shell (also in User-Agent / Referer), base64-encoded command, PHP wrapper / file inclusion, cloud metadata SSRF, `/etc/passwd`-type file read. URL only: a POST body is not in the access log |
 | 119987 / 119988 | Web request held open 5+ min (HTTP tunnel: suo5, reGeorg) / request of 10 MB+. Needs the nginx log line below |
+| 119989 | SQL injection probe stock 31103 misses (7): quote after a parameter value, boolean/comment tail, `sleep()`/`benchmark`/`waitfor delay` |
+| 119925 | Secret / config file probe (6): `.env`, `.git/`, `.aws/`, Spring actuator, `phpunit eval-stdin.php`... Every internet scanner sends these, so it stays below the offense bonus |
 
 The block was chosen not to collide with community rulesets (SOCFortress etc.).
 
 ### Other
-- **Command monitoring:** `agent-setup/linux-audit.rules` logs every `execve` with auditd; rules like 119950 rely on it.
+- **Command monitoring:** `agent-setup/linux-audit.rules` logs every `execve`/`execveat` with auditd; rules like 119950 rely on it.
 - **Agent groups:** `linux` / `windows` group configs live under `manager/etc/shared/` and are distributed from the repo.
 - **Archives:** every event goes to `wazuh-archives-*`, so what level-0 rules silence stays searchable.
 - **CISA KEV:** `manager/integrations/kev-check` runs daily, matches the vulnerability inventory against KEV and alerts per agent/CVE (4.14 doesn't alert on the first full scan).
