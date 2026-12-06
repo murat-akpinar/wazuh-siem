@@ -213,8 +213,8 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 
 | Pano | Zaman aralığı | İçerik |
 |---|---|---|
+| `SOC Overview` | 24 saat, 30 sn'de bir yenilenir | **Ana ekran** (girişten sonra pano burada açılır, `defaultRoute`). Tüm detay panolara linkler, alan başına sayaç (sıfırdan büyükse kırmızı), zaman içinde alarmlar, MITRE taktikleri, canlı listeler: aşağıdaki tablo |
 | `SOC Triage` | 24 saat, 30 sn'de bir yenilenir | Sabah kontrolü tek panoda: sayaçlar (offense, seviye 12+, KEV, SIEM sağlık hatası; sıfırdan büyükse kırmızı), 1. offense'lar, 2. ne oldu (seviye 10+: sunucu, kaynak IP, URL/komut içeren açıklama), 3. kaynak IP'ler ve sunucular (birine tıkla, pano filtrelenir), 4. o IP'nin/sunucunun yaptığı her şey |
-| `SOC Overview` | 24 saat, 30 sn'de bir yenilenir | Başlangıç noktası: aşağıdaki tablo |
 | `MITRE ATT&CK` | 24 saat | Taktikler, teknikler, ajan başına taktikler, MITRE etiketli olaylar |
 | `Authentication` | 24 saat | Kaynak IP'ye ve kullanıcıya göre başarısız girişler, başarılı girişler (kullanıcı + kaynak IP), giriş olayları |
 | `Commands (auditd)` | 24 saat | Proje komut tespitleri (11995x/11996x: webshell, reverse shell, shadow okuma, keşif patlaması, log silme...), ajan başına programlar, kullanıcıya göre komutlar (auid/uid), komut satırları, base64 (119950). Sadece susturulmamış komutlar; gerisi `wazuh-archives-*`'te |
@@ -229,12 +229,15 @@ Her `docker compose up`'ta tek seferlik `wazuh.setup` servisi yükler (`scripts/
 
 | Nesne | Tür | Ne gösterir |
 |---|---|---|
+| `SOC Details` | markdown | Detay panolara linkler. Her pano kendi zaman aralığıyla açılır; filtreyi (ajan, IP) taşımak için sabitleyin (pin) |
+| Sayaçlar | metric | Offense, seviye 12+, yayılma/UEBA/webshell (119914, 119918-19, 119922-24, 119953, 119966, 119968), kalıcılık/fidye FIM (11993x/11994x, seviye 7+), şüpheli komut (11995x/11996x, seviye 7+), web saldırısı, KEV (119970-72, 119993), şu anki Critical CVE (envanter), başarısız giriş, SCA başarısız kontrol, SIEM sağlık hatası (119916/17/64), ajan düştü (`wazuh-monitoring-*`, 15 dk'lık kontrolde `active` değil) |
+| `SOC Alerts over time (level 7+)` | çubuk | Seviyeye göre yığılmış seviye 7+ alarmlar |
+| `SOC MITRE tactics` | pasta | Görülen taktikler |
 | `SOC Live` | kayıtlı arama | `rule.level >= 12 or rule.groups:offense`: şu an bakılması gerekenler |
 | `SOC Offenses` | kayıtlı arama | Offense'ler: önem, varlık, skor, MITRE taktikleri, ajanlar |
-| `SOC Alert levels` | pasta | Kural seviyesine göre alarm sayısı |
-| `SOC Top agents` | tablo | En çok alarm üreten ajanlar |
+| `SOC Anomalies (per server)` | kayıtlı arama | Anomali detektörü sonuçları (119920/119921) |
+| `SOC Agent status` / `Top agents` / `Top source IPs` | tablo | Ajan başına 15 dk'lık durum kontrolleri, en çok seviye 7+ alarm üreten ajanlar, kaynak IP'ler (seviye 5+, tıkla filtrele) |
 | `SOC Project rules (1199xx)` | tablo | Proje kurallarının tetiklenme sayısı |
-| `SOC KEV CVEs` | kayıtlı arama | Ajan başına aktif istismar edilen CVE'ler (CISA KEV), paketler, CISA son tarihi |
 | `wazuh-archives-*` | index pattern | Susturulanlar dahil tüm olaylar (Discover) |
 
 **Anomali detektörleri** (`config/anomaly/`, OpenSearch Anomaly Detection, ajan başına, 10 dakikalık aralık). Her biri kendi normalini öğrenir (Random Cut Forest); ilk sonuç için ~5 saatlik veri gerekir, ilk hafta gürültülü olabilir.

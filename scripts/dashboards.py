@@ -8,12 +8,14 @@ import json
 import os
 
 ALERTS, VULNS, ARCHIVES = "wazuh-alerts-*", "wazuh-states-vulnerabilities-*", "wazuh-archives-*"
+MONITOR = "wazuh-monitoring-*"  # agent status snapshot every 15 min (Wazuh dashboard plugin)
 REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "dashboards")
 # Created only when missing (normally the Wazuh dashboard plugin creates the first two).
 PATTERNS = {ALERTS: {"title": ALERTS, "timeFieldName": "timestamp"},
             VULNS: {"title": VULNS},  # state index, no time field: always the current inventory
-            ARCHIVES: {"title": ARCHIVES, "timeFieldName": "timestamp"}}
+            ARCHIVES: {"title": ARCHIVES, "timeFieldName": "timestamp"},
+            MONITOR: {"title": MONITOR, "timeFieldName": "timestamp"}}
 
 
 def src(q):
@@ -100,11 +102,21 @@ def metric(oid, title, label, q, idx=ALERTS):
     return vis(oid, title, "metric", params, [agg], q, idx)
 
 
+def markdown(oid, title, text):
+    return {"type": "visualization", "id": oid, "references": [], "attributes": {
+        "title": title, "uiStateJSON": "{}", "description": "",
+        "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps(
+            {"query": {"query": "", "language": "kuery"}, "filter": []})},
+        "visState": json.dumps({"title": title, "type": "markdown", "aggs": [], "params": {
+            "markdown": text, "openLinksInNewTab": False, "fontSize": 12}})}}
+
+
 def dashboard(oid, title, rows, objs, patterns, time_from="now-24h", refresh=False):
     """rows: list of rows, each a list of (object, width); heights per object type."""
     panels, refs, y = [], [], 0
     for row in rows:
         x, h = 0, max(15 if o["type"] == "search" else 7 if '"type": "metric"' in
+                      o["attributes"].get("visState", "") else 4 if '"type": "markdown"' in
                       o["attributes"].get("visState", "") else 13 for o, _ in row)
         for o, w in row:
             n = str(len(panels))
@@ -126,27 +138,66 @@ def dashboard(oid, title, rows, objs, patterns, time_from="now-24h", refresh=Fal
 def build():
     out = {}
 
-    # --- SOC Overview: what needs a look now
+    # --- SOC Overview: the home screen (defaultRoute). One counter per area, live lists below;
+    # the links on top open the detail board for that area.
+    boards = [("SOC Triage", "triage-overview"), ("Threat Hunting", "hunt-overview"),
+              ("FIM", "fim-overview"), ("Vulnerabilities", "vuln-overview"),
+              ("Authentication", "auth-overview"), ("Web", "web-overview"),
+              ("Commands", "cmd-overview"), ("MITRE ATT&CK", "mitre-overview"),
+              ("SCA", "sca-overview"), ("SIEM Health", "health-overview")]
+    nav = markdown("soc-nav", "SOC Details", "**Details:** " + " · ".join(
+        f"[{t}](/app/dashboards#/view/{i})" for t, i in boards))
+    hunt = ("rule.id:(119914 or 119918 or 119919 or 119922 or 119923 or 119924 or 119953 "
+            "or 119966 or 119968)")
+    tiles = [
+        metric("soc-n-offenses", "SOC Offenses (count)", "Offenses", "rule.groups:offense"),
+        metric("soc-n-critical", "SOC Level 12+ (count)", "Level 12+ alerts", "rule.level >= 12"),
+        metric("soc-n-hunt", "SOC Hunting (count)", "Lateral / UEBA / webshell", hunt),
+        metric("soc-n-fim", "SOC FIM (count)", "Persistence / ransomware FIM",
+               "rule.id:(11993* or 11994*) and rule.level >= 7"),
+        metric("soc-n-cmd", "SOC Commands (count)", "Suspicious commands",
+               "rule.id:(11995* or 11996*) and rule.level >= 7"),  # 119959 lv3 = building block
+        metric("soc-n-web", "SOC Web attacks (count)", "Web attacks",
+               "rule.groups:web and rule.groups:attack"),
+        metric("soc-n-kev", "SOC KEV (count)", "KEV CVE alerts",
+               "rule.id:(119970 or 119971 or 119972 or 119993)"),
+        metric("soc-n-cve", "SOC Critical CVEs (count)", "Critical CVEs (now)",
+               "vulnerability.severity:Critical", VULNS),
+        metric("soc-n-auth", "SOC Failed logins (count)", "Failed logins",
+               "rule.groups:authentication_failed"),
+        metric("soc-n-sca", "SOC SCA failed (count)", "SCA failed checks",
+               "rule.groups:sca and data.sca.check.result:failed"),
+        metric("soc-n-health", "SOC SIEM health (count)", "SIEM health failures",
+               "rule.id:(119916 or 119917 or 119964)"),
+        metric("soc-n-down", "SOC Agents down (count)", "Agent down (15 min checks)",
+               "not status:active", MONITOR)]
+    trend = bars("soc-trend", "SOC Alerts over time (level 7+)", "rule.level >= 7",
+                 split="rule.level")
+    tac = pie("soc-tactics", "SOC MITRE tactics", "rule.mitre.tactic", "rule.mitre.id:*")
     live = search("soc-live", "SOC Live", "rule.level >= 12 or rule.groups:offense",
-                  ["agent.name", "rule.id", "rule.level", "rule.description"])
+                  ["agent.name", "data.srcip", "rule.id", "rule.level", "rule.description"])
     off = search("soc-offenses", "SOC Offenses", "rule.groups:offense",
                  ["data.offense.severity", "data.offense.entity", "data.offense.score",
                   "data.offense.tactics", "data.offense.agents"])
-    kev = search("soc-kev", "SOC KEV CVEs", "rule.id:(119970 or 119971 or 119972)",
-                 ["rule.level", "agent.name", "data.kev.cve", "data.kev.internet_facing",
-                  "data.kev.packages", "data.kev.ransomware", "data.kev.due_date"])
     # by ID: UEBA (119922-24) is in the anomaly group too and has none of these fields
     anom = search("soc-anomalies", "SOC Anomalies (per server)", "rule.id:(119920 or 119921)",
                   ["agent.name", "data.anomaly.detector", "data.anomaly.grade",
                    "data.anomaly.features"])
-    lv = pie("soc-levels", "SOC Alert levels", "rule.level", size=16)
-    ag = table("soc-top-agents", "SOC Top agents", ["agent.name"], sizes=[10])
+    st = table("soc-agent-status", "SOC Agent status (15 min checks)", ["name", "status"],
+               idx=MONITOR, sizes=[20, 5])
+    ag = table("soc-top-agents", "SOC Top agents (level 7+)", ["agent.name"], "rule.level >= 7",
+               sizes=[10])
+    ip = table("soc-top-ips", "SOC Top source IPs (level 5+, click to filter)",
+               ["data.srcip", "rule.description"], "data.srcip:* and rule.level >= 5",
+               sizes=[10, 3])
     pr = table("soc-project-rules", "SOC Project rules (1199xx)", ["rule.id", "rule.description"],
                "rule.id:1199*", sizes=[30, 1])
     out["soc"] = dashboard("soc-overview", "SOC Overview",
-                           [[(live, 48)], [(off, 48)], [(anom, 48)], [(lv, 16), (ag, 16), (pr, 16)],
-                            [(kev, 48)]],
-                           [live, off, anom, kev, lv, ag, pr], [ALERTS, ARCHIVES], refresh=True)
+                           [[(nav, 48)], [(t, 8) for t in tiles[:6]], [(t, 8) for t in tiles[6:]],
+                            [(trend, 32), (tac, 16)], [(live, 48)], [(off, 48)], [(anom, 48)],
+                            [(st, 12), (ag, 12), (ip, 24)], [(pr, 48)]],
+                           [nav, *tiles, trend, tac, live, off, anom, st, ag, ip, pr],
+                           [ALERTS, VULNS, ARCHIVES, MONITOR], refresh=True)
 
     # --- SOC Triage: bell -> what happened -> who/where, on one board. Click an IP or agent in any
     # table to filter the whole board; the last panel then lists everything that entity did.

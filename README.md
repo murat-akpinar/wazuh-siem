@@ -219,8 +219,8 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 
 | Dashboard | Time range | Contents |
 |---|---|---|
+| `SOC Overview` | 24 h, auto refresh 30 s | **Home screen** (the dashboard opens here after login, `defaultRoute`). Links to every detail board, one counter per area (red above zero), alerts over time, MITRE tactics, live lists: see the table below |
 | `SOC Triage` | 24 h, auto refresh 30 s | One board for the whole morning check: counters (offenses, level 12+, KEV, SIEM health failures; red above zero), 1. offenses, 2. what happened (level 10+: server, source IP, description with the URL/command), 3. source IPs and servers (click one to filter the board), 4. everything that IP/server did |
-| `SOC Overview` | 24 h, auto refresh 30 s | Start here: see the table below |
 | `MITRE ATT&CK` | 24 h | Tactics, techniques, tactics per agent, MITRE-tagged events |
 | `Authentication` | 24 h | Failed logins by source IP and by user, successful logins (user + source IP), auth events |
 | `Commands (auditd)` | 24 h | Project command detections (11995x/11996x: webshell, reverse shell, shadow read, discovery burst, log wiping...), programs per agent, commands by user (auid/uid), command lines, base64 hits (119950). Only unsilenced commands; the rest is in `wazuh-archives-*` |
@@ -235,12 +235,15 @@ Loaded by the one-shot `wazuh.setup` service on every `docker compose up` (`scri
 
 | Object | Type | Shows |
 |---|---|---|
+| `SOC Details` | markdown | Links to the detail boards. Each opens with its own time range; pin a filter (agent, IP) to carry it over |
+| Counters | metric | Offenses, level 12+, lateral/UEBA/webshell (119914, 119918-19, 119922-24, 119953, 119966, 119968), persistence/ransomware FIM (11993x/11994x, level 7+), suspicious commands (11995x/11996x, level 7+), web attacks, KEV (119970-72, 119993), Critical CVEs now (inventory), failed logins, SCA failed checks, SIEM health failures (119916/17/64), agent down (`wazuh-monitoring-*`, 15-min checks not `active`) |
+| `SOC Alerts over time (level 7+)` | bars | Level 7+ alerts stacked by level |
+| `SOC MITRE tactics` | pie | Tactics seen |
 | `SOC Live` | saved search | `rule.level >= 12 or rule.groups:offense`: what needs a look now |
 | `SOC Offenses` | saved search | Offenses with severity, entity, score, MITRE tactics, agents |
-| `SOC Alert levels` | pie | Alert count per rule level |
-| `SOC Top agents` | table | Agents producing the most alerts |
+| `SOC Anomalies (per server)` | saved search | Anomaly detector results (119920/119921) |
+| `SOC Agent status` / `Top agents` / `Top source IPs` | table | 15-min status checks per agent, agents with most level 7+ alerts, source IPs (level 5+, click to filter) |
 | `SOC Project rules (1199xx)` | table | Hits per project rule |
-| `SOC KEV CVEs` | saved search | Actively exploited CVEs (CISA KEV) per agent, packages, CISA due date |
 | `wazuh-archives-*` | index pattern | Every event, including silenced ones (Discover) |
 
 **Anomaly detectors** (`config/anomaly/`, OpenSearch Anomaly Detection, per agent, 10-minute interval). Each learns its own baseline (Random Cut Forest) and needs ~5 h of data before the first results; expect noise in the first week.
