@@ -19,6 +19,12 @@ STATE = "/var/ossec/var/project/slow-correlation.last"   # timestamp of the last
 DAYS = 30
 LOOKBACK_MIN = 70   # first run / lost state (hourly wodle + margin)
 ATTACK_GROUPS = ["attack", "web_scan", "recon", "authentication_failed", "authentication_failures"]
+# stock 31101 "Web server 400 error code" (level 5, group attack) fires on every 4xx: a normal
+# client's 404/403 made its IP an "attacker" and every later login from it a level-12 119914
+# for 30 days (repo's backup-pull, 2026-12-06). Web attacks are level 6+; failed logins
+# (level 5) are not web and still count.
+NOT_ATTACK = {"bool": {"filter": [{"term": {"rule.groups": "web"}},
+                                  {"range": {"rule.level": {"lt": 6}}}]}}
 
 
 def indexer(path, body):
@@ -103,7 +109,8 @@ def main():
         "size": 0,
         "query": {"bool": {"filter": [{"terms": {"rule.groups": ATTACK_GROUPS}},
                                       {"terms": {"data.srcip": ips}},
-                                      {"range": {"timestamp": {"gte": f"now-{DAYS}d"}}}]}},
+                                      {"range": {"timestamp": {"gte": f"now-{DAYS}d"}}}],
+                           "must_not": [NOT_ATTACK]}},
         "aggs": {"ip": {"terms": {"field": "data.srcip", "size": len(ips)}, "aggs": {
             "first": {"min": {"field": "timestamp"}}, "last": {"max": {"field": "timestamp"}},
             "days": {"cardinality": {"script": "doc['timestamp'].value.toLocalDate().toString()"}},
