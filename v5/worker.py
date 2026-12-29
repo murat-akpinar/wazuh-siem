@@ -208,7 +208,8 @@ def as_alert(s):
         return None
     if integration == "wazuh-fim" and not code and offense.PKG_WRITER.match(g(s, "process.executable", "")):
         return None   # a package upgrade
-    if not code and NOISE.match(rule["title"]):
+    if not code and (NOISE.match(rule["title"]) or rule["title"].startswith("Sudo command targeting a persistence path")
+                     and not PERSISTS.search(g(s, "process.command_line", ""))):
         return None
     groups = ["web"] if web else ["offense"] if code in ("119901", "119902", "119903") else \
         ["kev"] if code in ("119970", "119971", "119972") else []
@@ -219,9 +220,14 @@ def as_alert(s):
                      "mitre": {"tactic": g(rule, "mitre.tactic.name", [])}}}
 
 
-# Stock rules that fire on our hosts all day without an attack (measured 2026-12-29: 45 min of ubuntu gave
-# 39 "Firewall rule deleted" (high) from docker and k3s). They stay visible, they only do not score.
-NOISE = re.compile(r"Firewall rule |Audit configuration changed")
+# Docker's own firewall rules and the agent's audit watches are filtered before (rules/core.yml, known-noise). What
+# is left without an attack are the iptables-restore calls of docker and k3s, whose content the log does not
+# tell: visible, but no score. A deleted rule or a changed audit configuration does score.
+NOISE = re.compile(r"Firewall rule (added|modified)$")
+# The stock rule "Sudo command targeting a persistence path" asks for a writing tool and such a path anywhere in the
+# line: a long `bash -c "cp a b; cat /etc/cron.d/x"` is one. It scores when both are in the same command.
+PERSISTS = re.compile(r"(>|\b(tee|cp|mv|install|ln|rsync|touch|truncate|dd|vim?|nano|emacs|sudoedit|sed)\b)[^;|&\n]*"
+                      r"(/etc/cron|/var/spool/cron|/etc/init\.d|/etc/rc\.)|\bcrontab (?!-l)")
 
 
 def collect_findings(db):
@@ -325,10 +331,11 @@ def judge_logins(db):
                    ip, t - 600, t)
         if hit:
             out("119913", f"{who}|{hit[0][0]}", f"{hit[0][6]} on {hit[0][3]}", attacks=[h[6] for h in hit[:20]])
-        # 119914: any attack in 30 days. Up to two failed logins are typing errors (4.x counted one)
-        past = rows(db, "ip=? AND kind='attack' AND ts BETWEEN ? AND ? ORDER BY ts", ip, t - KEEP, t - 1)
+        # 119914: any attack in 30 days. Up to two failed logins are typing errors (4.x counted one). No gap before the
+        # login: @timestamp is the arrival, and an agent sends 10 s of lines at once (attack and login 38 ms apart)
+        past = rows(db, "ip=? AND kind='attack' AND ts BETWEEN ? AND ? ORDER BY ts", ip, t - KEEP, t)
         fails = db.execute("SELECT count(*), min(ts), max(ts), group_concat(DISTINCT agent) FROM act WHERE ip=? AND "
-                           "kind='fail' AND ts BETWEEN ? AND ?", (ip, t - KEEP, t - 1)).fetchone()
+                           "kind='fail' AND ts BETWEEN ? AND ?", (ip, t - KEEP, t)).fetchone()
         if past or fails[0] >= 3:
             what = list(dict.fromkeys(p[6] for p in past))[:5] + ([f"{fails[0]} failed SSH logins"] if fails[0] >= 3 else [])
             targets = sorted({p[3] for p in past} | set((fails[3] or "").split(",") if fails[0] >= 3 else []))
@@ -659,6 +666,9 @@ def selftest():
            for i in range(8)]
     assert logins(*bad, login(old - 880, "198.51.100.7", "root")) == ["119910", "119914"]
     assert logins(login(old - 500, "198.51.100.7", "root")) == []
+    # attack and login in one batch of the agent
+    assert logins(*(login(old - 450, "198.51.100.9", "y", action="authentication-failure", message="Failed password for y")
+                    for _ in range(3)), login(old - 449.96, "198.51.100.9", "y")) == ["119914"]
     # two typing errors are no attack
     assert logins(*(login(old - 400 + i, "198.51.100.8", "x", action="authentication-failure", message="Failed password for x")
                     for i in range(2)), login(old - 390, "198.51.100.8", "x")) == []
@@ -686,6 +696,13 @@ def selftest():
     fim = lambda exe: finding(now, None, "medium", integration="wazuh-fim", process={"executable": exe})["_source"]
     assert as_alert(fim("/usr/bin/dpkg")) is None and as_alert(fim("/usr/bin/cp"))
     assert as_alert(finding(now, "119901", "high")["_source"])["rule"]["groups"] == ["offense"]
+    stock = lambda title: finding(now, None, "high")["_source"] | {"wazuh": finding(now, None, "high")["_source"]["wazuh"] | {
+        "rule": {"id": "u", "title": title, "level": "high"}}}
+    assert as_alert(stock("Firewall rule added")) is None and as_alert(stock("Firewall rule deleted"))
+    assert as_alert(stock("Audit configuration changed"))
+    cron = lambda line: as_alert(stock("Sudo command targeting a persistence path - x") | {"process": {"command_line": line}})
+    assert not cron("bash -c cp a b; sudo cat /etc/cron.d/x 2>/dev/null") and not cron("bash -c crontab -l > /tmp/x")
+    assert cron("tee /etc/cron.d/x") and cron("bash -c id; echo x >> /etc/crontab") and cron("bash -c echo x | crontab -")
     cmd = finding(now, "119953", "high", user={"name": "murat"})["_source"]
     assert as_alert(cmd)["data"]["dstuser"] is None      # auditd: the login user of the session
 

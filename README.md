@@ -3,13 +3,76 @@
 [![License: GPL v2](https://img.shields.io/badge/license-GPL%20v2-1a1a1a?style=flat-square&labelColor=1a1a1a&color=8a6f3a)](LICENSE)
 [![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-1a1a1a?style=flat-square&labelColor=1a1a1a&color=d8b66b)](https://claude.com/claude-code)
 [![Status](https://img.shields.io/badge/status-active-1a1a1a?style=flat-square&labelColor=1a1a1a&color=4a9e6b)](https://github.com/murat-akpinar/wazuh-siem)
-[![Wazuh](https://img.shields.io/badge/Wazuh-4.14-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3595f9)](https://wazuh.com)
+[![Wazuh](https://img.shields.io/badge/Wazuh-5.0-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3595f9)](https://wazuh.com)
 [![Docker](https://img.shields.io/badge/Docker-compose-1a1a1a?style=flat-square&labelColor=1a1a1a&color=2496ed&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![Python](https://img.shields.io/badge/Python-3-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3776ab&logo=python&logoColor=white)](https://www.python.org)
 
 [Türkçe](README_TR.md)
 
-A layer on top of the official Wazuh 4.14.9 Docker stack that **turns a pile of alerts into incidents a SOC can actually work**: custom detection rules, correlation, FIM rules and a QRadar-style **offense engine**. Wazuh source code is untouched; everything is added as configuration on top of the official images.
+A layer on top of the official Wazuh Docker stack (5.0 in `v5/`, 4.14.9 before that) that **turns a pile of alerts into incidents a SOC can actually work**: custom detection rules, correlation, FIM rules and a QRadar-style **offense engine**. Wazuh source code is untouched; everything is added as configuration on top of the official images.
+
+## Wazuh 5.0 (`v5/`)
+Since 2026-12-29 the project runs on **Wazuh 5.0.0**; everything for it is in `v5/`. 5.0 has no XML rules, no integrations and no scripts on the manager, so the detections were rebuilt: the rule IDs, what they detect and the offense logic are the ones of the table below, the way they run is new. **The sections after this one describe the 4.14 stack** (`manager/`, `config/`, `scripts/`), which stays in the repo.
+
+| In 4.14 | In 5.0 |
+|---|---|
+| XML rules in the image | Sigma rules in `v5/rules/*.yml`, loaded by `content.py`. The old ID is a tag: search `wazuh.rule.tags:"wazuh4.r119953"` |
+| Level 0–15 | informational (0–3), low (4–6), medium (7–9), high (10–13), critical (14+) |
+| Integrations and wodles (offense, UEBA, lateral movement, KEV, health, blocklist) | One container, `worker.py`. It reads events and findings and writes its results back as events, which `rules/worker.yml` turns into findings |
+| Anomaly detection plugin (not in 5.0) | `worker.py`: volume per server against its own last 14 days, silent until 2 days of history exist |
+| `wazuh-alerts-*`, `wazuh-archives-*` | `wazuh-findings-v5-*` (kept 90 days), `wazuh-events-v5-*` (kept 10 to 12 days, 6 GB at most) |
+| Level-0 rules against noise | One filter, `filter/known-noise/0` in `rules/core.yml`, and exclusions in the rules |
+
+### Install
+Docker Engine with the Compose plugin, `python3-yaml`, 8 GB RAM and 40 GB disk (the CVE feed alone takes about 12 GB). From the repo on the server:
+```sh
+cd v5
+HOST_IP=<address the agents dial> bash setup.sh
+```
+It makes certificates and passwords, starts the stack, loads rules, monitors, response channels and dashboards, installs the cron jobs (backup 02:15 UTC, disk guard) and makes a first backup. To take over the agents of a 4.14 manager add `BACKUP=/var/backups/wazuh/manager-<date>.tgz`. Dashboard: `https://<server>`, user `admin`, password in `config/credentials/indexer.env` (root and owner only, not in git).
+
+Agents: 4.14 agents keep working through 1514. `HOST_IP=... bash upgrade-agent.sh` upgrades the Debian/Ubuntu agent of the server itself to 5.0; there is no way back to 4.14. Command monitoring needs `agent-setup/linux-audit.rules` as [below](#setup-414).
+
+| Port | Who |
+|---|---|
+| 1517/tcp | 5.0 agents |
+| 1514, 1515/tcp | 4.14 agents: events, enrollment |
+| 443/tcp | dashboard |
+| 55001, 9201/tcp | manager API and indexer, on loopback only |
+
+### Update
+Edit in the repo, then:
+```sh
+rsync -a --exclude __pycache__ v5/ ubuntu:wazuh5/        # never --delete: passwords and state exist only there
+rsync -a manager/integrations/ ubuntu:wazuh5/integrations/ && rsync -a tests/ ubuntu:wazuh5/tests4/
+ssh ubuntu 'cd wazuh5 && python3 content.py deploy && python3 content.py test && python3 content.py promote-custom'
+ssh ubuntu 'cd wazuh5 && docker compose restart wazuh.worker'     # after a change of worker.py, content.py or integrations/
+```
+`deploy` fills the test space, `test` replays every sample log there (`tests/`, `v5/tests/`), `promote-custom` makes it live. The noise filter is the exception: `deploy` puts it live at once. `python3 monitors.py`, `respond.py setup` and `dashboards.py load` update the rest. `python3 -B tests/e2e.py` checks the live chain in about 5 minutes: harmless web, SSH, command and file traces → event → finding → offense → quarantine → monitor → dashboard. It raises real alerts.
+
+### Backup and restore
+```sh
+sudo python3 -B backup.py                    # manager, configuration, indexer snapshot -> /var/backups/wazuh5, last 7
+sudo python3 -B backup.py verify             # opens the newest one in throw-away places and counts what came back
+sudo python3 -B backup.py restore <stamp>    # puts the manager back
+```
+Raw events are not in it. Restoring indices is described at the top of `backup.py`. The backup lies on the same disk: copy it to another machine.
+
+### Quarantine and IP block
+- 119940 (hash on the project list in `rules/ioc.yml`) moves the file to `/var/ossec/quarantine` on its own, two to three minutes after it was written. Nothing is deleted. Result: 119941 or 119942.
+- `python3 respond.py block <agent> <IP> [minutes]` blocks an address by hand; the agent undoes it when the time is over. Local networks are on an allowlist. No rule blocks an address on its own.
+- Both need a 5.0 agent, and once `sudo python3 -B respond.py install` on it (`upgrade-agent.sh` does that).
+
+### Dashboards and monitors
+11 dashboards, `SOC Overview` is the home screen: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Threat Hunting, SIEM Health. They are made by `dashboards.py`; `load` replaces changes made in the UI, `check` runs the query of every panel. Monitors (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical, or high from a project rule), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. No notification channel is set.
+
+### Known gaps
+- `backup.py restore` has not been run on a live stack, and `setup.sh` was checked with stubbed commands only, not by a fresh install.
+- About 1% of the commands arrive in pieces, because the kernel mixes the audit records of two processes line by line and the agent joins only neighbouring lines. A rule that needs program and arguments misses those; the reverse shell rules 119956 and 119963 also match the piece with the arguments.
+- FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
+- 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".
+- Not ported: container image scanning (119990–119993), VirusTotal.
+- Stock rules cannot be edited or switched off one by one. "Sudo command targeting a persistence path" also fires on a long `bash -c` line that only reads `/etc/cron.d`; the offense score ignores those, the finding stays.
 
 ## Why?
 
@@ -124,7 +187,7 @@ The block was chosen not to collide with community rulesets (SOCFortress etc.).
 - **Validation at build time:** the `check` stage in the `Dockerfile` runs the offense self-test and `wazuh-analysisd -t`. A broken rule breaks the image, not the server.
 - **What must never be silenced is written down:** while tuning noise, auditd config changes, sudo, file deletion, download/tunnel commands (`curl`, `wget`, `nc`, `python`…) and project rules are never silenced; they're the traces of current attack techniques.
 
-## Setup
+## Setup (4.14)
 Needs: Docker Engine + the Compose plugin ([official install](https://docs.docker.com/engine/install/ubuntu/)), 4 CPU, 8 GB RAM, ~40 GB disk (the vulnerability feed is ~14 GB). The CPU must support x86-64-v2: on Proxmox/KVM's old default type (`kvm64`/`qemu64`) the certificate generator dies with "CPU does not support x86-64-v2"; set the VM CPU type to `host`.
 ```sh
 cp .env.example .env     # first run: version + passwords (defaults until you change them)
@@ -177,7 +240,7 @@ Assign an agent to a group: `docker compose exec wazuh.manager /var/ossec/bin/ag
 
 Changing rules/settings: edit the file → `docker compose build && docker compose up -d`.
 
-## Layout
+## Layout (4.14)
 ```
 manager/          → /var/ossec (rules, lists, shared agent groups, integrations/custom-offense)
 config/           → official single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf

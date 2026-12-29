@@ -3,13 +3,76 @@
 [![License: GPL v2](https://img.shields.io/badge/license-GPL%20v2-1a1a1a?style=flat-square&labelColor=1a1a1a&color=8a6f3a)](LICENSE)
 [![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-1a1a1a?style=flat-square&labelColor=1a1a1a&color=d8b66b)](https://claude.com/claude-code)
 [![Status](https://img.shields.io/badge/status-active-1a1a1a?style=flat-square&labelColor=1a1a1a&color=4a9e6b)](https://github.com/murat-akpinar/wazuh-siem)
-[![Wazuh](https://img.shields.io/badge/Wazuh-4.14-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3595f9)](https://wazuh.com)
+[![Wazuh](https://img.shields.io/badge/Wazuh-5.0-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3595f9)](https://wazuh.com)
 [![Docker](https://img.shields.io/badge/Docker-compose-1a1a1a?style=flat-square&labelColor=1a1a1a&color=2496ed&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![Python](https://img.shields.io/badge/Python-3-1a1a1a?style=flat-square&labelColor=1a1a1a&color=3776ab&logo=python&logoColor=white)](https://www.python.org)
 
 [English](README.md)
 
-Resmi Wazuh 4.14.9 Docker stack'inin üzerine kurulmuş, **alarm yığınını SOC'un işleyebileceği olaylara çeviren** bir katman: özel tespit kuralları, korelasyon, FIM kuralları ve QRadar tarzı bir **offense motoru**. Wazuh kaynak koduna dokunulmaz; her şey resmi imajın üstüne konfigürasyon olarak eklenir.
+Resmi Wazuh Docker stack'inin (5.0 `v5/` altında, öncesi 4.14.9) üzerine kurulmuş, **alarm yığınını SOC'un işleyebileceği olaylara çeviren** bir katman: özel tespit kuralları, korelasyon, FIM kuralları ve QRadar tarzı bir **offense motoru**. Wazuh kaynak koduna dokunulmaz; her şey resmi imajın üstüne konfigürasyon olarak eklenir.
+
+## Wazuh 5.0 (`v5/`)
+Proje 2026-12-29'dan beri **Wazuh 5.0.0** üzerinde çalışıyor; ona ait her şey `v5/` altında. 5.0'da XML kural, integration ve manager'da betik yok, bu yüzden tespitler yeniden kuruldu: kural ID'leri, neyi yakaladıkları ve offense mantığı aşağıdaki tabloyla aynı, çalışma biçimi yeni. **Bu bölümden sonrası 4.14 stack'ini anlatır** (`manager/`, `config/`, `scripts/`); o dosyalar repoda duruyor.
+
+| 4.14'te | 5.0'da |
+|---|---|
+| İmaja gömülü XML kurallar | `v5/rules/*.yml` içinde Sigma kuralları, `content.py` yükler. Eski ID etikettir: `wazuh.rule.tags:"wazuh4.r119953"` diye aranır |
+| Seviye 0–15 | informational (0–3), low (4–6), medium (7–9), high (10–13), critical (14+) |
+| Integration ve wodle'lar (offense, UEBA, yayılma, KEV, sağlık, blocklist) | Tek container, `worker.py`. Olayları ve finding'leri okur, sonucunu olay olarak geri yazar, `rules/worker.yml` onu finding yapar |
+| Anomali eklentisi (5.0'da yok) | `worker.py`: sunucu başına hacim, kendi son 14 gününe göre; 2 gün geçmiş birikene kadar sessiz |
+| `wazuh-alerts-*`, `wazuh-archives-*` | `wazuh-findings-v5-*` (90 gün), `wazuh-events-v5-*` (10-12 gün, en çok 6 GB) |
+| Gürültüye karşı seviye 0 kurallar | `rules/core.yml` içinde tek filtre, `filter/known-noise/0`, ve kuralların kendi istisnaları |
+
+### Kurulum
+Docker Engine + Compose eklentisi, `python3-yaml`, 8 GB RAM, 40 GB disk (yalnız CVE verisi yaklaşık 12 GB). Sunucuda, repodan:
+```sh
+cd v5
+HOST_IP=<ajanların bağlanacağı adres> bash setup.sh
+```
+Sertifika ve parolaları üretir, stack'i başlatır, kuralları, monitörleri, müdahale kanallarını ve panoları yükler, cron'ları kurar (yedek 02:15 UTC, disk bekçisi) ve ilk yedeği alır. 4.14 manager'ının ajanlarını devralmak için `BACKUP=/var/backups/wazuh/manager-<tarih>.tgz` ekle. Panel: `https://<sunucu>`, kullanıcı `admin`, parola `config/credentials/indexer.env` içinde (yalnız root ve sahibi okur, git'e girmez).
+
+Ajanlar: 4.14 ajanları 1514 üzerinden çalışmaya devam eder. `HOST_IP=... bash upgrade-agent.sh` sunucunun kendi Debian/Ubuntu ajanını 5.0'a yükseltir; 4.14'e dönüş yoktur. Komut izleme için `agent-setup/linux-audit.rules` gerekir, [aşağıdaki](#kurulum-414) gibi.
+
+| Port | Kim |
+|---|---|
+| 1517/tcp | 5.0 ajanları |
+| 1514, 1515/tcp | 4.14 ajanları: olay, kayıt |
+| 443/tcp | panel |
+| 55001, 9201/tcp | manager API ve indexer, yalnız loopback |
+
+### Güncelleme
+Repoda düzenle, sonra:
+```sh
+rsync -a --exclude __pycache__ v5/ ubuntu:wazuh5/        # --delete asla: parolalar ve durum yalnız orada
+rsync -a manager/integrations/ ubuntu:wazuh5/integrations/ && rsync -a tests/ ubuntu:wazuh5/tests4/
+ssh ubuntu 'cd wazuh5 && python3 content.py deploy && python3 content.py test && python3 content.py promote-custom'
+ssh ubuntu 'cd wazuh5 && docker compose restart wazuh.worker'     # worker.py, content.py ya da integrations/ değiştiyse
+```
+`deploy` test alanını doldurur, `test` bütün örnek logları orada dener (`tests/`, `v5/tests/`), `promote-custom` canlıya alır. Gürültü filtresi istisna: `deploy` onu hemen canlıya koyar. Gerisini `python3 monitors.py`, `respond.py setup` ve `dashboards.py load` günceller. `python3 -B tests/e2e.py` canlı zinciri yaklaşık 5 dakikada dener: zararsız web, SSH, komut ve dosya izleri → olay → finding → offense → karantina → monitör → pano. Gerçek alarm üretir.
+
+### Yedek ve geri yükleme
+```sh
+sudo python3 -B backup.py                    # manager, ayarlar, indexer snapshot -> /var/backups/wazuh5, son 7
+sudo python3 -B backup.py verify             # en yenisini geçici yere açar, geri geleni sayar
+sudo python3 -B backup.py restore <damga>    # manager'ı geri koyar
+```
+Ham olaylar yedekte yoktur. İndeks geri yükleme `backup.py`'nin başında yazılı. Yedek aynı diskte: başka makineye kopyala.
+
+### Karantina ve IP engeli
+- 119940 (`rules/ioc.yml`'deki proje listesinde olan hash) dosyayı yazıldıktan 2-3 dakika sonra kendiliğinden `/var/ossec/quarantine`'e taşır. Hiçbir şey silinmez. Sonuç: 119941 ya da 119942.
+- `python3 respond.py block <ajan> <IP> [dakika]` adresi elle engeller, süre bitince ajan kaldırır. Yerel ağlar izin listesinde. Hiçbir kural kendiliğinden IP engellemez.
+- İkisi de 5.0 ajanı ve orada bir kez `sudo python3 -B respond.py install` ister (`upgrade-agent.sh` bunu yapar).
+
+### Panolar ve monitörler
+11 pano, ana ekran `SOC Overview`: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Threat Hunting, SIEM Health. `dashboards.py` üretir; `load` arayüzde yapılan değişikliğin üzerine yazar, `check` her panelin sorgusunu çalıştırır. Monitörler (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical ya da proje kuralından high), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. Bildirim kanalı kurulu değil.
+
+### Bilinen eksikler
+- `backup.py restore` canlı stack'te denenmedi; `setup.sh` sıfırdan kurulumla değil, yalnız taklit komutlarla sınandı.
+- Komutların yaklaşık %1'i parça parça gelir: çekirdek iki sürecin denetim kayıtlarını satır satır karıştırır, ajan yalnız yan yana satırları birleştirir. Program ve argümanı birlikte isteyen kural bunları kaçırır; reverse shell kuralları 119956 ve 119963 argümanlı parçayı da yakalar.
+- Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
+- 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
+- Taşınmadı: container imaj taraması (119990–119993), VirusTotal.
+- Stok kurallar tek tek düzenlenemez, kapatılamaz. "Sudo command targeting a persistence path" yalnızca `/etc/cron.d` okuyan uzun bir `bash -c` satırında da çıkar; offense puanı bunları saymaz, finding görünmeye devam eder.
 
 ## Neden?
 
@@ -124,7 +187,7 @@ Blok, topluluk kural setleriyle (SOCFortress vb.) çakışmayacak şekilde seçi
 - **Build'de doğrulama:** `Dockerfile`'daki `check` aşaması offense self-test ve `wazuh-analysisd -t` çalıştırır. Bozuk kural imajı kırar, sunucuyu değil.
 - **Neyin asla susturulmayacağı yazılı:** Gürültü azaltılırken auditd ayar değişikliği, sudo, dosya silme, indirme/tünel komutları (`curl`, `wget`, `nc`, `python`…) ve proje kuralları susturulmaz; bunlar güncel saldırı tekniklerinin izleridir.
 
-## Kurulum
+## Kurulum (4.14)
 Gereken: Docker Engine + Compose eklentisi ([resmi kurulum](https://docs.docker.com/engine/install/ubuntu/)), 4 CPU, 8 GB RAM, ~40 GB disk (zafiyet feed'i ~14 GB). CPU x86-64-v2 desteklemeli: Proxmox/KVM'nin eski varsayılan tipinde (`kvm64`/`qemu64`) sertifika üreticisi "CPU does not support x86-64-v2" ile düşer, VM CPU tipini `host` yap.
 ```sh
 cp .env.example .env     # ilk sefer: sürüm + parolalar (değiştirene kadar varsayılanlar)
@@ -173,7 +236,7 @@ Ajanı gruba ata: `docker compose exec wazuh.manager /var/ossec/bin/agent_groups
 
 Kural/ayar değişikliği: dosyayı düzenle → `docker compose build && docker compose up -d`.
 
-## Düzen
+## Düzen (4.14)
 ```
 manager/          → /var/ossec (rules, lists, shared ajan grupları, integrations/custom-offense)
 config/           → resmi single-node config; wazuh_cluster/wazuh_manager.conf = ossec.conf

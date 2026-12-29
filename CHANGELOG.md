@@ -37,6 +37,25 @@
 - Lateral movement (119918/119919, login from another monitored server, pivot when that server raised an offense or level 12+ in 24 h) and ransomware decoys (119939, agent-setup/decoy-files; 119943 hides the agent's first look)
 - Passwords in .env (untracked) + scripts/set-passwords.sh
 - ATT&CK gap rules, shadow read (119958), discovery burst (119959/119960), log/history wiping and security service stop (119961), python reverse shell (119963), ransom notes/extensions (119944), silent agent (119964, siem-health); python execs no longer slip past audit rules (stock 92600 claimed them at level 0, so a www-data python webshell never raised 119953)
+- Dark mode is the dashboard default (setup.sh sets it only when unset, so turning it off in Advanced settings sticks)
+- SIEM Health dashboard (check failures, events per agent, canary), project command detections on Commands, lateral/UEBA/slow-correlation and ransomware rules on Threat Hunting
+- 119965 run from a temp dir (/tmp, /var/tmp, /dev/shm binary or interpreter script); test.sh waits until wazuh-logtest answers (right after up -d every test failed)
+- SOC Triage dashboard (counters, offenses, what happened, click an IP/server to filter, everything it did)
+- 119966 webshell source: integrations/webshell-source pairs each web server user command (119953, no IP) with the web request that ran it, so the attacker IP reaches the dashboards and the offense engine
+- Webshell-source decodes the command line (PHP system() runs sh -c -- 'cmd', auditd hex-encodes it and the stock decoder drops it: the analyst never saw what ran, POST-body webshells not even in the URL) and pairs a script the web server user uploaded (119930, no IP) with the form post: 119968; 119969 + sshd-closed-auth decoder: an SSH attempt that gave up before auth (webshell trying ssh to the next server) was a level-0 5722 with no IP; 119953 shows the arguments; README_TR rule table synced with README (44 rows)
+- Dashboards show the webshell attacker IP and decoded command line (Hunt webshell panel now 119953/119966/119968 with srcip, URL, command line, uploaded file; Triage 4 gets the command line column)
+- 119930/119931/119932 descriptions say which process and user wrote the file (an upload by php-fpm as www-data now reads differently from a deploy, in the alert line itself)
+- Siem-health anomaly_stuck: 12 h after start no anomaly detector RUNNING raises 119916 (on 130 all four detectors sat in INIT for 6 h with model checkpoint writes failing, and nothing reported it)
+- SOC Overview is the home screen (defaultRoute after login): links to every detail board, a counter per area (offenses, level 12+, lateral/UEBA/webshell, persistence FIM, suspicious commands, web attacks, KEV, critical CVEs, failed logins, SCA, SIEM health, agent down from wazuh-monitoring), level 7+ trend, MITRE tactics, live lists, agent status and top source IPs
+- Wazuh 5.0 lab stack next to 4.14 (own ports, memory limits, OOM priority, disk guard)
+- Wazuh 5.0 content pipeline (content.py: deploy, test, promote-custom) and the web rules (11 rules: 119980-119989, 119925) ported to v5/rules/web.yml; nginx integration on, a custom decoder for request length/time, a container agent that forwards the host logs
+- 5.0 dashboard on 443
+- 4.14 agents moved into the 5.0 manager (IDs, keys, groups from the last backup; legacy listener on 1514/1515), host agent upgraded to 5.0.0, container agent lab-logs removed
+- Blocklist, quarantine and login rules on 5.0 (119911, 119912, 119940-119942, 119969); content.py loads KVDBs and the attacker feeds, veth events filtered
+- Command and FIM rules on 5.0 (119930-119939, 119944, 119950, 119953, 119955-119959, 119961, 119963, 119965)
+- Worker on 5.0 (offense, UEBA, lateral, webshell source, slow correlation, KEV, SIEM health, anomaly: 119901-119924, 119960, 119964, 119966, 119968, 119970-119972), blocklist refreshed every 6 h, MITRE tactics on our rules
+- SOC dashboards (11, SOC Overview is the home screen), monitors, retention, nightly backup with a restore test, and quarantine on 5.0 (files automatically on 119940, IP block by hand with a timeout and an allowlist)
+- Noise filter on 5.0 (docker's own firewall rules, the agent's audit watches, two units that fail every 5 s, k3s termination logs, the proc mount of LXC) with drop/keep tests, 119959 no longer counts the agent's port check when its audit record is in pieces, 119956/119963 also match a record in pieces, tests/e2e.py checks the live chain from log line to dashboard, setup.sh installs everything a new host needs
 
 ### 🐛 Bug Fixes
 
@@ -56,11 +75,23 @@
 - Lateral source lookup keeps every agent claiming an IP (agent-reported inventory: a compromised agent claiming another server's address can no longer hide or replace the real source)
 - 119917 description (agent.name is not substituted there)
 - 119953 also under stock 92603-92606 (a webshell's ps aux landed on 92604 level 6), 119961 drops the dead service branch and has a systemctl stop auditd test, siem-health reports check errors as check_error (an error in the audit_silent check raised a false 119917), README: restart the agent after augenrules (it drops the whodata watches)
+- /var/www watched with whodata (was realtime: a file written into the web root had no user/process, so a webshell upload by www-data looked the same as a deploy); FIM dashboard shows who and which process
+- Audit findings: apt installs no longer raise 119958/119961 (debconf perl reads shadow, logrotate's systemctl kill -s HUP rsyslog; both made a false offense), every user's ~/.ssh and /usr/local/{bin,sbin} watched, SSH keys and crontabs with report_changes, rootcheck signatures shipped to the linux group (agents skipped the rootkit/trojan checks), execveat audited, SOC Anomalies panel by ID and failed logins show non-existent users
+- Kev-check skips a run less than 20 h after the last one: run_on_start re-sent every KEV hit on each manager restart (8 times on 2026-12-06, and every night after the backup restart)
+- A webshell's reverse shell showed only as 119953 "ran /usr/bin/bash -c" (119953 is the first child of 80792 and the /dev/tcp argument is hex): the level-12 detections 119955-57, 119961, 119963 are now also children of 119953, and webshell-source pairs them for web server users
+- Slow-correlation no longer counts a plain 4xx (stock 31101, level 5, group attack) as an attack: a normal client's 404/403 made repo's nightly backup-pull login a level-12 119914 for 30 days
+- Anomaly detectors sat in INIT 0% for 9 h: the AD 2.19.6 plugin's own checkpoint mapping makes samples.value_list a nested object but the plugin writes a double array, so every checkpoint with cold-start samples was rejected and sparse detectors never trained; setup.sh now creates .opendistro-anomaly-checkpoints with value_list as double (admin cert) and replaces a broken one with the running detectors stopped
+- Auditd rotates instead of suspending on a full disk (on ubuntu it stopped logging for 3.5 days after the disk filled up on Dec 26)
+- 119914 on 5.0 missed an attacker whose attack and login reached the manager in the same batch (it wanted a second between them)
+- Offense score on 5.0 counts deleted firewall rules and changed audit configuration again, and a "persistence path" finding only when the command writes there
 
 ### 📚 Documentation
 
 - README rozetleri
 - README genişletildi, CHANGELOG eklendi
+- Backup-pull example points at the current manager (192.168.1.130)
+- Net-tools is an agent prerequisite: the stock listening-port check (rule 533, new port = bind shell / backdoor) and rootcheck's port check run netstat, missing on all three agents, so 533 had never fired; installed on the lab agents, 533 verified with a new listener
+- Wazuh 5.0 in both READMEs (install, update, backup, quarantine, dashboards, known gaps)
 
 ### 🚜 Refactor
 

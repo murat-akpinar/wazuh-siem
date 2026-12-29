@@ -370,6 +370,18 @@ def fired(line, integrations, spaces):
     return hits
 
 
+def filtered(line):
+    """drop or keep: what the filters of the standard space do with an event (tests/filter.log)."""
+    e = json.loads(line)
+    traces = api("POST", f"{CM}/logtest/normalization", {
+        "space": "standard", "queue": e["queue"], "location": e["location"], "event": e["event"],
+        "trace_level": "ASSET_ONLY", "metadata": {"wazuh": {"agent": {"name": e["agent"]}}}})["message"]["asset_traces"]
+    passed = {t["asset"]: t["success"] for t in traces if t["asset"].startswith("filter/")}
+    if "filter/known-noise/0" not in passed:
+        raise SystemExit(f"filter/known-noise/0 did not run: {passed}")
+    return {"keep" if all(passed.values()) else "drop"}
+
+
 def test():
     integrations = documents("integrations", "test")
     # rules on worker.py's documents cannot fire on the 4.x log lines: tests/worker.log and worker.py --selftest
@@ -383,7 +395,8 @@ def test():
     # not splitlines(): it also splits at the \x1d that auditd puts before its enriched fields
     lines = {p: [l for l in p.read_text().split("\n") if l.strip()] for p in old + new}
     with ThreadPoolExecutor(8) as pool:
-        jobs = {p: [pool.submit(fired, l, integrations, spaces) for l in lines[p]] for p in lines}
+        run = lambda p, l: filtered(l) if p.name == "filter.log" else fired(l, integrations, spaces)
+        jobs = {p: [pool.submit(run, p, l) for l in lines[p]] for p in lines}
     passed, failed, missing = [], [], []
     for p in old:
         got = set().union(*(j.result() for j in jobs[p]))
@@ -392,7 +405,7 @@ def test():
             (missing if i not in ported else passed if i in got else failed).append(f"tests4/{p.name} -> {i}")
         if got - want:
             print(f"also  tests4/{p.name} -> {' '.join(sorted(got - want))}")
-    for p in new:  # line n of .expect = exactly the IDs of log line n, "-" = silent
+    for p in new:  # line n of .expect = exactly the IDs of log line n, "-" = silent; filter.log: drop or keep
         want = p.with_suffix(".expect").read_text().splitlines()
         if len(want) != len(lines[p]):
             sys.exit(f"{p.name}: {len(lines[p])} log lines, {len(want)} expectations")
@@ -400,7 +413,7 @@ def test():
             w, got = set(w.split()) - {"-"}, j.result()
             if got != w:  # right after a deploy the first parallel logtests of an integration can find nothing
                 time.sleep(2)
-                got = fired(lines[p][n - 1], integrations, spaces)
+                got = run(p, lines[p][n - 1])
             text = f"tests/{p.name}:{n} -> {' '.join(sorted(w)) or 'silent'}"
             passed.append(text) if got == w else failed.append(f"{text}, got {' '.join(sorted(got)) or 'nothing'}")
     for label, group in ("ok   ", passed), ("todo ", missing), ("FAIL ", failed):

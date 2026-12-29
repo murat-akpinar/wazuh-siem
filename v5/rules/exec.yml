@@ -70,7 +70,11 @@ rules:
         - process.executable|contains: socat
         - process.command_line|contains: socat
       address: {process.args|re|i: '^(exec|system):'}
-      condition: exec and (devtcp or (socat and address))
+      # About 1% of the commands arrive in pieces: the kernel writes the records of two processes line by
+      # line into each other and the agent only joins neighbouring lines (measured 2026-12-29: 247 of 23,228).
+      # The arguments are then an event of their own, without program and user.
+      piece: {event.code: EXECVE}
+      condition: (exec or piece) and (devtcp or (socat and address))
 
   # Python reverse shell (python -c "import socket,pty..."): socket plus pty/dup2/subprocess in one
   # argument. 4.x used two lookaheads; both orders written out say the same.
@@ -89,7 +93,8 @@ rules:
         process.args|re:
           - 'socket.*(pty|dup2|subprocess)'
           - '(pty|dup2|subprocess).*socket'
-      condition: exec and python and code
+      piece: {event.code: EXECVE, process.command_line|re: '^([^ ]*/)?python[0-9.]* '}   # see 119956
+      condition: (exec and python and code) or (piece and code)
 
   # Container escape set-up: a container that can see the host (privileged, host PID namespace, host root
   # or the docker socket mounted), or nsenter into PID 1's namespaces. The docker CLI is matched
@@ -168,7 +173,10 @@ rules:
       # second after every agent start: a false 119960 on 2026-12-29). 5.0 has no group name (GID="wazuh"), so its
       # working directory (0750 root:wazuh) stands for it.
       agent: {process.executable|re: '^/usr/s?bin/(netstat|ss)$', process.working_directory: /var/ossec}
-      condition: exec and tool and not agent
+      # The same call when the record came in pieces (see EXECVE below 119956): no working directory. Only
+      # without a login user, and only these two; a webshell's ss is 119953 in any case.
+      piece: {process.executable|re: '^/usr/s?bin/(netstat|ss)$', process.working_directory|exists: false, user.name|exists: false}
+      condition: exec and tool and not agent and not piece
 
   # Credential access: /etc/shadow or gshadow read by anything but its known readers.
   - metadata:

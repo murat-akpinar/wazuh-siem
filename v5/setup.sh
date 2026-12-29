@@ -7,6 +7,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${HOST_IP:?address the agents dial, e.g. HOST_IP=192.168.1.130}"
+# everything the later steps need, before anything is started
+python3 -c 'import yaml' || { echo 'python3-yaml is missing (apt install python3-yaml)'; exit 1; }
+[ "$(sysctl -n vm.max_map_count)" -ge 262144 ] || { echo 'the indexer needs vm.max_map_count >= 262144 (sysctl)'; exit 1; }
+# content.py and worker.py import the 4.x scripts, respond.py installs the quarantine: from the repo around
+# this directory, or copied here before
+[ -d integrations ] || cp -R ../manager/integrations integrations
+[ -f quarantine ] || cp ../agent-setup/quarantine quarantine
 T=.tools
 if [ ! -d config/credentials ]; then
   [ -d $T ] || git clone -q --depth 1 -b v5.0.0 https://github.com/wazuh/wazuh-docker.git $T
@@ -42,9 +49,9 @@ if [ -n "${BACKUP:-}" ]; then
   docker compose -f docker-compose.yml -f .no-agents.yml up -d --wait wazuh.indexer wazuh.manager
   sudo python3 import-agents.py "$BACKUP"
 fi
-# needs the repo's manager/integrations copied to ./integrations (content.py and worker.py import from it)
 mkdir -p lists worker-data   # before `up`: docker would create them for root
-# another uid than 1000: put WORKER_UID=<uid> into .env
+# the worker runs as the owner of these directories
+[ "$(id -u)" = 1000 ] || grep -qs ^WORKER_UID= .env || echo "WORKER_UID=$(id -u)" >> .env
 docker compose up -d --wait
 # without the feeds only the manual entries match
 python3 content.py blocklist || echo 'no blocklist feeds'
@@ -53,5 +60,9 @@ python3 content.py promote-custom
 python3 monitors.py
 python3 respond.py setup
 python3 dashboards.py load
-# nightly backup (backup.py verify tests it); disk-guard.sh stops the stack before the disk is full
+# disk-guard.sh stops the stack before the disk is full; nightly backup (backup.py verify tests it)
+sudo install -m 755 disk-guard.sh /usr/local/sbin/wazuh5-disk-guard
+echo '* * * * * root /usr/local/sbin/wazuh5-disk-guard' | sudo tee /etc/cron.d/wazuh5-disk-guard >/dev/null
 printf '%s\n' "15 2 * * * root python3 -B $PWD/backup.py >>/var/log/wazuh5-backup.log 2>&1" | sudo tee /etc/cron.d/wazuh5-backup >/dev/null
+# the first one now: it also makes the snapshot repository, whose absence the worker's health check reports
+sudo python3 -B backup.py

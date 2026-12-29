@@ -13,6 +13,8 @@ v5/lists/
 v5/worker-data/
 v5/integrations/
 v5/config.yml
+v5/quarantine
+v5/.no-agents.yml
 v5/wazuh-certs-tool.sh
 v5/wazuh-certificates*/
 __pycache__/
