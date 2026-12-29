@@ -1,0 +1,19 @@
+# sshd rules on events of the standard system-auth integration.
+title: proje-auth
+category: system-activity
+
+rules:
+  # SSH attempt that ended before authentication (no accepted key): key-only brute force, or a
+  # compromised server trying its stolen/missing keys on the next one. The stock rule "SSH connection
+  # closed before authentication" also counts scanners that never sent a user name.
+  - metadata:
+      title: "sshd: {{ user.name }} from {{ source.ip }} gave up before authenticating (no accepted key)"
+      references: ["wazuh4:119969"]
+    level: low
+    tags: [wazuh4.r119969, attack.t1110, attack.t1021.004]
+    mitre: {technique: {id: [T1110, T1021], name: [Brute Force, Remote Services]}, subtechnique: {id: [T1021.004], name: ["Remote Services: SSH"]}}
+    detection:
+      closed:
+        event.action: connection-closed
+        message|contains: ["Connection closed by authenticating user ", "Connection closed by invalid user "]
+      condition: closed

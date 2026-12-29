@@ -38,5 +38,7 @@ if [ -n "${BACKUP:-}" ]; then
   sudo python3 import-agents.py "$BACKUP"
 fi
 docker compose up -d --wait
+# needs ../manager/integrations/blocklist-update copied here; without the feeds only the manual entries match
+python3 content.py blocklist || echo 'no blocklist feeds'
 python3 content.py deploy
 python3 content.py promote-custom

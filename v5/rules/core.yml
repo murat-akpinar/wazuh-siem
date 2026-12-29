@@ -1,0 +1,46 @@
+# Root of our decoders and what they share. An event that no child decoder accepts stays "unclassified"
+# in the custom space and is not indexed there (the standard space has its own copy).
+title: proje-core
+category: unclassified
+
+kvdbs:
+  # 4.x etc/lists/blocklist-ip: a full address, or a prefix that ends in "." (KVDB keys are exact, the
+  # root decoder looks up every prefix length). Why not Wazuh's own IOC feed: it matches connections as
+  # ip:port, so it knows C2 servers but never an attacker's random source port.
+  - metadata: {title: blocklist-ip}
+    content:   # manual entries, they win over the feed
+      "198.51.100.66": test-net-2, never routable, used by tests/web_blocklist
+      "198.18.255.": benchmark net, never routable, used by v5/tests/ioc (prefix entry)
+    feed: lists/blocklist-ip   # lab host only, written by `content.py blocklist` (about 40k keys)
+    # A KVDB is limited to 100000 bytes (fixed in the indexer's run_engine.sh): the keys are dealt out
+    # to blocklist-ip-0 ... -15, "#" in the decoder repeats the line for each. Good for about 58k keys.
+    shards: 16
+
+decoders:
+  - name: decoder/proje-core/0
+    metadata:
+      title: Root of the custom decoders
+      description: Looks up the client address of web and sshd login lines in blocklist-ip.
+    normalize:
+      - map:
+          - _ip: regex_extract($event.original, '^([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+) .* "[A-Z]+ [^"]* HTTP/')
+          - _ip: "regex_extract($event.original, 'sshd[^ ]*: Accepted .* from ([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+) port ')"
+          - _net1: regex_extract($_ip, '^([0-9]+[.])')
+          - _net2: regex_extract($_ip, '^([0-9]+[.][0-9]+[.])')
+          - _net3: regex_extract($_ip, '^([0-9]+[.][0-9]+[.][0-9]+[.])')
+          - _listed: kvdb_lookup('blocklist-ip-#', $_net1)
+          - _listed: kvdb_lookup('blocklist-ip-#', $_net2)
+          - _listed: kvdb_lookup('blocklist-ip-#', $_net3)
+          - _listed: kvdb_lookup('blocklist-ip-#', $_ip)
+
+standard_filters:
+  # Port of 119954. Docker puts every container's veth into promiscuous mode, the stock rule "Network
+  # interface entered promiscuous mode" (high) would fire per container start. The decoder drops the
+  # interface name, so a rule cannot exclude it: the event is discarded before decoding (it stays in the
+  # host's audit.log). Only veth*, promiscuous mode on a real NIC still alerts.
+  - name: filter/veth-promiscuous/0
+    type: pre-filter
+    metadata: {title: Container veth promiscuous mode}
+    check: "NOT regex_match($event.original, '^(node=[^ ]+ )?type=ANOM_PROMISCUOUS msg=audit[(][^)]+[)]: dev=veth')"
+
+rules: []

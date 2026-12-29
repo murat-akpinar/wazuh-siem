@@ -1,4 +1,5 @@
-# Web attack rules on the request URL, port of manager/etc/rules/custom_web.xml (119980-119989, 119925).
+# Web attack rules on the request URL, port of manager/etc/rules/custom_web.xml (119980-119989, 119925)
+# and custom_correlation.xml (119912).
 # Only the URL, User-Agent and Referer are in the access log: payloads sent in a POST body are not
 # visible here (see auditd/FIM).
 #
@@ -12,13 +13,16 @@ category: applications   # same as the standard apache-http/nginx integrations: 
 decoders:
   # 119987/119988 need '$request_length $request_time' at the end of the nginx log_format (README).
   # The standard decoder (apache-access) drops both, so the custom space decodes these lines itself.
-  # Only lines over a threshold pass the check: an event accepted by two spaces is indexed twice.
+  # Only lines over a threshold or from a blocklisted address (_listed: core.yml) pass the check: an event
+  # accepted by two spaces is indexed twice. One decoder for both, only one child decoder gets a line.
   - name: decoder/web-access-timing/0
     metadata:
       title: Web access log, request length and time
-      description: Long-held or very large requests from the nginx access log.
+      description: Long-held or very large requests, and requests from blocklisted addresses.
+    parents: [decoder/proje-core/0]
     check: >-
-      regex_match($event.original, '" [0-9]+ ([3-9][0-9][0-9]|[0-9]{4,})[.][0-9]+$')
+      (exists($_listed) AND contains($event.original, ' HTTP/'))
+      OR regex_match($event.original, '" [0-9]+ ([3-9][0-9][0-9]|[0-9]{4,})[.][0-9]+$')
       OR regex_match($event.original, '" [0-9]{8,} [0-9]+[.][0-9]+$')
     normalize:
       - map:
@@ -35,6 +39,10 @@ decoders:
           - _seconds: regex_extract($event.original, ' ([0-9]+)[.][0-9]+$')
           - _whole: parse_long($_seconds)
           - event.duration: int_calculate(mul, $_whole, 1000000000)   # ns, whole seconds
+      - check: exists($_listed)
+        map:
+          - threat.indicator.ip: $_ip
+          - threat.feed.name: $_listed
       # The threshold is here and not in the rule: a rule number above 2^31 is dropped without an error.
       - check: number_gte($event.duration, 300000000000)
         map:
@@ -162,6 +170,17 @@ rules:
     detection:
       large: {event.dataset: web-access-timing, http.request.bytes|gte: 10000000}
       condition: large
+
+  # Any status. The list and its lookup are in core.yml.
+  - metadata:
+      title: "Web request from blocklisted IP: {{ source.ip }} {{ url.original }} ({{ threat.feed.name }})"
+      references: ["wazuh4:119912"]
+    level: high
+    tags: [wazuh4.r119912, attack.t1595]
+    mitre: {technique: {id: [T1595], name: [Active Scanning]}}
+    detection:
+      listed: {event.dataset: web-access-timing, threat.feed.name: '*'}
+      condition: listed
 
   # Probes without select/union/where: a quote right after a parameter value, boolean/comment
   # tails, time-based functions.

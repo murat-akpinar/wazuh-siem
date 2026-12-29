@@ -1,0 +1,4 @@
+Dec 29 12:00:00 web01 sshd[1009]: Connection closed by invalid user admin 192.0.2.9 port 50008 [preauth]
+Dec 29 12:00:00 web01 sshd-session[1009]: Connection closed by authenticating user root 192.0.2.9 port 50008 [preauth]
+Dec 29 12:00:00 web01 sshd[1009]: Connection closed by 192.0.2.9 port 50008 [preauth]
+Dec 29 12:00:00 web01 sshd[1009]: Disconnected from user murat 192.0.2.9 port 50008

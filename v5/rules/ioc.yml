@@ -1,0 +1,96 @@
+# Indicators: known hashes, logins from blocklisted addresses, reports of the quarantine script.
+# The web request from a blocklisted address (119912) is in web.yml: one line can only go through one
+# of our decoders, and a slow request can also be a blocklisted one.
+title: proje-ioc
+category: system-activity
+
+decoders:
+  # Only sshd: in 4.x any decoder with a srcip and the authentication_success group matched (vsftpd,
+  # dovecot...). None of those runs on our hosts; add its line to _ip in core.yml when one does.
+  - name: decoder/blocklist-login/0
+    metadata:
+      title: sshd login from a blocklisted address
+      description: Second copy of the login event, with the name of the list.
+    parents: [decoder/proje-core/0]
+    check: "exists($_listed) AND contains($event.original, ': Accepted ')"
+    normalize:
+      - map:
+          - event.kind: event
+          - event.category: array_append(threat)
+          - event.type: array_append(indicator)   # not "authentication": the standard copy is the login
+          - event.action: logged-in
+          - event.outcome: success
+          - event.dataset: blocklist-login
+          - source.ip: $_ip
+          - user.name: "regex_extract($event.original, ': Accepted [^ ]+ for ([^ ]+) from ')"
+          - threat.indicator.ip: $_ip
+          - threat.feed.name: $_listed
+
+  # agent-setup/quarantine writes one JSON line per file to active-responses.log
+  - name: decoder/quarantine-report/0
+    metadata:
+      title: Quarantine report
+      description: Result of the quarantine active response.
+    parents: [decoder/proje-core/0]
+    check: "contains($event.original, ' active-response/bin/quarantine: {')"
+    normalize:
+      - map:
+          - _raw: regex_extract($event.original, 'bin/quarantine. (.*)$')
+          - _json: parse_json($_raw)
+          - event.kind: event
+          - event.category: array_append(file)
+          - event.type: array_append(info)
+          - event.dataset: quarantine
+          - event.action: $_json.quarantine.result
+          - event.reason: $_json.quarantine.reason
+          - file.path: $_json.quarantine.file
+          - file.target_path: $_json.quarantine.to
+          - file.hash.sha256: $_json.quarantine.sha256
+          - file.hash.sha1: $_json.quarantine.sha1
+
+rules:
+  # Project list (4.x etc/lists/malware-hashes). Wazuh's own feed is matched by the stock rule
+  # "Malicious hash detected"; add here what it does not know.
+  - metadata:
+      title: "Known malicious hash detected: {{ file.path }}"
+      references: ["wazuh4:119940"]
+    level: high
+    tags: [wazuh4.r119940, attack.t1204.002]
+    mitre: {technique: {id: [T1204], name: [User Execution]}, subtechnique: {id: [T1204.002], name: ["User Execution: Malicious File"]}}
+    detection:
+      written: {event.dataset: wazuh.fim, event.action: [created, modified]}
+      hash:
+        file.hash.sha256:
+          - 629dc3e537d611e2da7e5e0274900213e817d4057b344e6cb82bd95dee937d3b   # suo5 HTTP tunnel
+          - 275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f   # EICAR test file
+      condition: written and hash
+
+  - metadata:
+      title: "Malicious file quarantined: {{ file.path }} -> {{ file.target_path }}"
+      references: ["wazuh4:119941"]
+    level: high
+    tags: [wazuh4.r119941, attack.t1204.002]
+    mitre: {technique: {id: [T1204], name: [User Execution]}, subtechnique: {id: [T1204.002], name: ["User Execution: Malicious File"]}}
+    detection:
+      report: {event.dataset: quarantine, event.action: quarantined}
+      condition: report
+
+  - metadata:
+      title: "Malicious file NOT quarantined ({{ event.reason }}): {{ file.path }}"
+      references: ["wazuh4:119942"]
+    level: high
+    tags: [wazuh4.r119942, attack.t1204.002]
+    mitre: {technique: {id: [T1204], name: [User Execution]}, subtechnique: {id: [T1204.002], name: ["User Execution: Malicious File"]}}
+    detection:
+      report: {event.dataset: quarantine, event.action: refused}
+      condition: report
+
+  - metadata:
+      title: "Successful login from blocklisted IP: {{ source.ip }} as {{ user.name }} ({{ threat.feed.name }})"
+      references: ["wazuh4:119911"]
+    level: high
+    tags: [wazuh4.r119911, attack.t1078]
+    mitre: {technique: {id: [T1078], name: [Valid Accounts]}}
+    detection:
+      login: {event.dataset: blocklist-login}
+      condition: login

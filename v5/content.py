@@ -4,11 +4,13 @@
   content.py deploy           make draft equal to rules/*.yml, promote draft -> test
   content.py test             replay tests4/ (4.x cases) and tests/ (5.0 cases) on the test space
   content.py promote-custom   promote test -> custom, one detector per integration (live detection)
+  content.py blocklist        download the attacker feeds into lists/blocklist-ip (then deploy, promote-custom)
   content.py selfcheck        offline check of the regex translation
 
-Runs on the lab host in ~/wazuh5; tests4/ is a copy of the repo's tests/.
+Runs on the lab host in ~/wazuh5; tests4/ is a copy of the repo's tests/, blocklist-update of
+manager/integrations/blocklist-update.
 """
-import base64, http.client, json, socket, ssl, sys, time
+import base64, http.client, importlib.machinery, importlib.util, json, socket, ssl, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -73,6 +75,7 @@ def lucene(pattern, ignore_case=False):
     - "/" ends the regex, even in a class: written as the range [.-0] minus "." and "0";
     - a "-" at the end of a class starts a range: moved to the front;
     - & # @ ~ < > " are Lucene operators: put in a class;
+    - "/" in a class: left out as the range .-0, then "." and "0" are put back as an alternative;
     - no lookahead: end the pattern with `([^x].*)?$` instead of `(?!x)`.
     """
     classes = {"d": "0-9", "w": "a-zA-Z0-9_", "s": " "}
@@ -88,9 +91,11 @@ def lucene(pattern, ignore_case=False):
             body = classes.get(c, c)
             out.append(body if in_class else f"[{body}]")
         elif in_class:
-            if c in '/&"':
-                raise ValueError(f"{c} is not supported in a class: {pattern}")
-            if ignore_case and c.isalpha() and pattern[i + 1:i + 2] == "-":
+            if c in '&"' or (c == "/" and "0" in pattern[pattern.rindex("[", 0, i):pattern.index("]", i)]):
+                raise ValueError(f"{c} is not supported in this class: {pattern}")
+            if c == "/":
+                slash = True
+            elif ignore_case and c.isalpha() and pattern[i + 1:i + 2] == "-":
                 end = pattern[i + 2]
                 out.append(f"{c.lower()}-{end.lower()}{c.upper()}-{end.upper()}")
                 i += 2
@@ -100,8 +105,13 @@ def lucene(pattern, ignore_case=False):
                 in_class = False
                 if out[-2] == "-":  # Lucene reads "[.-]" as a range up to "]"
                     out.insert(start, out.pop(-2))
+                if slash and out[start - 1] == "^":
+                    out[-1] = ".-0]|[.0])"
+                    out.insert(start - 2, "(")
+                elif slash:
+                    raise ValueError(f"/ is only supported in a negated class: {pattern}")
         elif c == "[":
-            in_class = True
+            in_class, slash = True, False
             out.append(c)
             if pattern[i + 1] == "^":
                 i += 1
@@ -134,6 +144,21 @@ def translate(selection):
     return out
 
 
+def shards(kvdb, decoders):
+    """A list with an optional downloaded part -> KVDBs <title>-0..n-1, and the decoder lines that say
+    '<title>-#' once per KVDB."""
+    title, n, feed = kvdb["metadata"]["title"], kvdb["shards"], HERE / kvdb["feed"]
+    content = dict(l.split(":", 1) for l in feed.read_text().splitlines()) if feed.is_file() else {}
+    content = sorted((content | kvdb["content"]).items())
+    for d in decoders:
+        for step in d["normalize"]:
+            step["map"] = [json.loads(json.dumps(m).replace(f"{title}-#", f"{title}-{i}"))
+                           for m in step["map"] for i in range(n if f"{title}-#" in json.dumps(m) else 1)]
+    # an empty KVDB is refused
+    return [{"metadata": {"title": f"{title}-{i}", "author": AUTHOR}, "enabled": True,
+             "content": dict(content[i::n]) or {"-": "empty"}} for i in range(n)]
+
+
 def load():
     """rules/*.yml -> [{title, category, rules, decoders}] in API form."""
     found = []
@@ -148,6 +173,7 @@ def load():
         for d in f.setdefault("decoders", []):
             d["metadata"]["author"] = AUTHOR
             d.setdefault("enabled", True)
+        f["kvdbs"] = [s for k in f.get("kvdbs", []) for s in shards(k, f["decoders"])]
         found.append(f)
     return found
 
@@ -165,6 +191,8 @@ def title(doc):
 def differs(want, have):
     """True if `have` lacks something from `want` (the server adds ids and dates)."""
     if isinstance(want, dict) and isinstance(have, dict):
+        if want.get("content") != have.get("content"):  # a KVDB: a removed key counts too
+            return True
         return any(differs(v, have.get(k)) for k, v in want.items())
     return want != have
 
@@ -235,6 +263,18 @@ def set_root(decoder_id):
     print("root decoder " + ("set" if decoder_id else "cleared"))
 
 
+def sync_standard_filters(want):
+    """Filters are the only thing of ours that lives in the standard space."""
+    have = {d["name"]: d for d in documents("filters", "standard")}
+    for f in want:
+        f = {"enabled": True} | f | {"metadata": f["metadata"] | {"author": AUTHOR}}
+        old = have.get(f["name"])
+        if old is None or differs(f, old):
+            api("PUT" if old else "POST", f"{CM}/filters" + (f"/{old['id']}" if old else ""),
+                {"space": "standard", "resource": f})
+            print(f"{'~' if old else '+'} standard filter {f['name']}")
+
+
 def deploy():
     for d in documents("integrations", "standard"):
         if title(d) in STANDARD_ON and not d["enabled"]:
@@ -243,23 +283,24 @@ def deploy():
             print(f"standard integration {title(d)} enabled")
 
     files = load()
-    # ponytail: the only custom decoder is the root of the space; a second one needs a common parent
-    if sum(len(f["decoders"]) for f in files) > 1:
-        sys.exit("more than one custom decoder: give them a common root decoder first")
+    roots = [title(d) for f in files for d in f["decoders"] if not d.get("parents")]
+    if len(roots) != 1:
+        sys.exit(f"exactly one decoder without parents expected, found {roots}")
+    files.sort(key=lambda f: roots[0] not in map(title, f["decoders"]))  # parents have to exist first
+    sync_standard_filters([x for f in files for x in f.get("standard_filters", [])])
     refresh()
     have = {title(d): d for d in documents("integrations", "draft")}
     rules = {d["id"]: d for d in documents("rules", "draft")}
     decoders = {d["id"]: d for d in documents("decoders", "draft")}
-    root = ""
-    if not any(f["decoders"] for f in files):
-        set_root("")  # a root decoder cannot be deleted
+    kvdbs = {d["id"]: d for d in documents("kvdbs", "draft")}
     for t in have.keys() - {f["title"] for f in files}:
         sync("rules", [], [rules[i] for i in have[t]["rules"]])
         sync("decoders", [], [decoders[i] for i in have[t]["decoders"]])
+        sync("kvdbs", [], [kvdbs[i] for i in have[t]["kvdbs"]])
         api("DELETE", f"{CM}/integrations/{have[t]['id']}")
         print(f"- integration {t}")
     for f in files:
-        old = have.get(f["title"], {"rules": [], "decoders": [], "category": f["category"]})
+        old = have.get(f["title"], {"rules": [], "decoders": [], "kvdbs": [], "category": f["category"]})
         if old["category"] != f["category"]:
             sys.exit(f"{f['title']}: change of category is not supported, use a new title")
         if "id" not in old:
@@ -267,11 +308,11 @@ def deploy():
                 "category": f["category"], "enabled": True,
                 "metadata": {"title": f["title"], "author": AUTHOR}}})["message"]
             print(f"+ integration {f['title']}")
+        sync("kvdbs", f["kvdbs"], [kvdbs[i] for i in old["kvdbs"]], old["id"])
         made = sync("decoders", f["decoders"], [decoders[i] for i in old["decoders"]], old["id"])
-        root = next(iter(made.values()), root)
+        if roots[0] in made:
+            set_root(made[roots[0]])  # before the children: they are only valid below the root
         sync("rules", f["rules"], [rules[i] for i in old["rules"]], old["id"])
-    if root:
-        set_root(root)
     check_compiled("draft")
     promote("draft")
 
@@ -362,24 +403,39 @@ def promote_custom():
         print(f"{'~' if old else '+'} detector {name} ({len(want)} rules)")
 
 
+def blocklist():
+    """The 4.x feed downloader, pointed at our list and without the 4.x ruleset reload."""
+    loader = importlib.machinery.SourceFileLoader("blocklist_update", str(HERE / "blocklist-update"))
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(m)
+    m.LIST, m.CACHE = str(HERE / "lists/blocklist-ip"), str(HERE / "lists/cache")
+    m.SYSTEM_CA, m.reload_ruleset = None, lambda: None
+    (HERE / "lists").mkdir(exist_ok=True)
+    Path(m.LIST).touch()
+    m.main()
+
+
 def selfcheck():
     assert lucene(r"\$\{jN", True) == "[$][{][jJ][nN]"
     assert lucene("%2f/", True) == "%2[fF]([.-0]&[^.0])"
     assert lucene(r"[^=\w]\s[a-f]", True) == "[^=a-zA-Z0-9_][ ][a-fA-F]"
     assert lucene(r"[\w.-]") == "[-a-zA-Z0-9_.]"
     assert lucene("a&#") == "a[&][#]"
-    for bad in (r"a(?!b)", r"\bx", "[/]"):
+    assert lucene("[^/]*x") == "([^.-0]|[.0])*x" and lucene("[^-/ ]") == "([^- .-0]|[.0])"
+    for bad in (r"a(?!b)", r"\bx", "[/]", "[^/0]"):
         try:
             lucene(bad)
         except ValueError:
             continue
         raise AssertionError(bad)
     assert differs({"a": {"b": 1}}, {"a": {"b": 2}}) and not differs({"a": 1}, {"a": 1, "id": 3})
+    assert differs({"content": {"a": 1}}, {"content": {"a": 1, "b": 1}})
     print(f"ok, {sum(len(f['rules']) for f in load())} rules load")
 
 
 if __name__ == "__main__":
-    commands = {"deploy": deploy, "test": test, "promote-custom": promote_custom, "selfcheck": selfcheck}
+    commands = {"deploy": deploy, "test": test, "promote-custom": promote_custom, "blocklist": blocklist,
+                "selfcheck": selfcheck}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     sys.exit(commands[sys.argv[1]]())
