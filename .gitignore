@@ -5,3 +5,10 @@ CLAUDE.md
 todo.md
 cliff.toml
 .env
+
+# 5.0 lab: secrets and downloaded tools (created by v5/setup.sh)
+v5/config/
+v5/.tools/
+v5/config.yml
+v5/wazuh-certs-tool.sh
+v5/wazuh-certificates*/
