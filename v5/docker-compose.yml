@@ -111,9 +111,44 @@ services:
       - ./agent/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
       - /var/log:/host/log:ro
 
+  wazuh.dashboard:
+    <<: *lab
+    image: wazuh/wazuh-dashboard:5.0.0
+    hostname: wazuh.dashboard
+    mem_limit: 1g
+    depends_on:
+      wazuh.indexer: { condition: service_healthy }
+      wazuh.manager: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-k", "-s", "-o", "/dev/null", "https://localhost:443/app/login"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    ports:
+      - "443:443"
+    secrets:
+      - { source: dashboard_credentials, target: wazuh-credentials }
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - OPENSEARCH_HOSTS=https://wazuh.indexer:9200
+      - WAZUH_API_URL=https://wazuh.manager
+      - SERVER_SSL_CERTIFICATE=/usr/share/wazuh-dashboard/config/certs/dashboard.pem
+      - SERVER_SSL_KEY=/usr/share/wazuh-dashboard/config/certs/dashboard-key.pem
+      - OPENSEARCH_SSL_CERTIFICATE_AUTHORITIES=/usr/share/wazuh-dashboard/config/certs/indexer-ca.pem
+      - WAZUH_API_CA=/usr/share/wazuh-dashboard/config/certs/manager-ca.pem
+    volumes:
+      - ./config/wazuh_dashboard/certs/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/config/certs/dashboard.pem
+      - ./config/wazuh_dashboard/certs/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/config/certs/dashboard-key.pem
+      - ./config/root-ca/certs/root-ca.pem:/usr/share/wazuh-dashboard/config/certs/indexer-ca.pem
+      - ./config/root-ca/certs/root-ca.pem:/usr/share/wazuh-dashboard/config/certs/manager-ca.pem
+      - dashboard_config:/usr/share/wazuh-dashboard/config
+      - dashboard_custom:/usr/share/wazuh-dashboard/plugins/wazuh/public/assets/custom
+
 secrets:
   indexer_credentials: { file: ./config/credentials/indexer.env }
   manager_credentials: { file: ./config/credentials/manager.env }
+  dashboard_credentials: { file: ./config/credentials/dashboard.env }
 
 volumes:
   api_configuration:
@@ -124,3 +159,5 @@ volumes:
   manager_data:
   indexer_data:
   agent_etc:
+  dashboard_config:
+  dashboard_custom:
