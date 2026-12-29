@@ -27,4 +27,19 @@ Y
   [ -d config/root-ca ] || sudo bash $T/tools/utils/deployment/certificates-conf.sh --cert --copy --priv
   sudo bash $T/tools/utils/deployment/credentials-conf.sh
 fi
-docker compose up -d
+# readable copy of the public CA certificate for content.py (its directory is root only)
+sudo install -m 644 config/root-ca/certs/root-ca.pem config/root-ca.pem
+docker compose up -d --wait wazuh.indexer wazuh.manager
+if ! grep -qs ^WAZUH_ENROLLMENT_TOKEN= .env; then
+  api=https://127.0.0.1:55001
+  jwt=$(printf 'user = "wazuh:%s"\n' "$(grep ^WAZUH_MANAGER_API_PASSWORD= config/credentials/manager.env | cut -d= -f2-)" \
+    | curl -fsS --cacert config/root-ca.pem -K - -X POST "$api/security/user/authenticate?raw=true")
+  # the agent container reaches the manager by its compose name, which is in the certificate
+  token=$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" | curl -fsS --cacert config/root-ca.pem -K - \
+    -H 'Content-Type: application/json' -d '{"address": "wazuh.manager", "embed_ca": true}' \
+    "$api/agents/enrollment-tokens" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
+  (umask 077; echo "WAZUH_ENROLLMENT_TOKEN=$token" >> .env)
+fi
+docker compose up -d --wait
+python3 content.py deploy
+python3 content.py promote-custom

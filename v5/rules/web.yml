@@ -1,0 +1,201 @@
+# Web attack rules on the request URL, port of manager/etc/rules/custom_web.xml (119980-119989, 119925).
+# Only the URL, User-Agent and Referer are in the access log: payloads sent in a POST body are not
+# visible here (see auditd/FIM).
+#
+# `|re|i` and PCRE escapes are translated by content.py (lucene() there lists what 5.0 accepts).
+# event.type "access" is the 4.x `if_group accesslog`: the nginx error log repeats the request, without
+# this an attack that also reaches the error log would be found twice.
+# Every rule is evaluated on its own (4.x stopped at the first sibling), one request can give several findings.
+title: proje-web
+category: applications   # same as the standard apache-http/nginx integrations: selects the event index
+
+decoders:
+  # 119987/119988 need '$request_length $request_time' at the end of the nginx log_format (README).
+  # The standard decoder (apache-access) drops both, so the custom space decodes these lines itself.
+  # Only lines over a threshold pass the check: an event accepted by two spaces is indexed twice.
+  - name: decoder/web-access-timing/0
+    metadata:
+      title: Web access log, request length and time
+      description: Long-held or very large requests from the nginx access log.
+    check: >-
+      regex_match($event.original, '" [0-9]+ ([3-9][0-9][0-9]|[0-9]{4,})[.][0-9]+$')
+      OR regex_match($event.original, '" [0-9]{8,} [0-9]+[.][0-9]+$')
+    normalize:
+      - map:
+          - event.kind: event
+          - event.category: array_append(web)
+          - event.type: array_append(info)   # not "access": the URL rules already see the standard copy
+          - event.action: http-request
+          - event.dataset: web-access-timing
+          - source.ip: regex_extract($event.original, '^([^ ]+) ')
+          - http.request.method: regex_extract($event.original, '"([A-Z]+) ')
+          - url.original: regex_extract($event.original, '"[A-Z]+ ([^ "]+)')
+          - _length: regex_extract($event.original, '" ([0-9]+) [0-9]+[.][0-9]+$')
+          - http.request.bytes: parse_long($_length)
+          - _seconds: regex_extract($event.original, ' ([0-9]+)[.][0-9]+$')
+          - _whole: parse_long($_seconds)
+          - event.duration: int_calculate(mul, $_whole, 1000000000)   # ns, whole seconds
+      # The threshold is here and not in the rule: a rule number above 2^31 is dropped without an error.
+      - check: number_gte($event.duration, 300000000000)
+        map:
+          - event.reason: request held open 5+ minutes
+
+rules:
+  - metadata:
+      title: "Reverse shell attempt in URL from {{ source.ip }}"
+      references: ["wazuh4:119980"]
+    level: high
+    tags: [wazuh4.r119980, attack.t1190, attack.t1059.004]
+    mitre: {technique: {id: [T1190, T1059], name: [Exploit Public-Facing Application, Command and Scripting Interpreter]}, subtechnique: {id: [T1059.004], name: ["Command and Scripting Interpreter: Unix Shell"]}}
+    detection:
+      access: &access {event.type: access}
+      url:
+        url.original|re|i:
+          - '/dev/(tcp|udp)/'
+          - 'bash(%20|\+|\s)+-i'
+          - 'n(c|cat)(%20|\+|\s)+.*-e(%20|\+|\s)'
+          - 'mkfifo'
+          - 'sh(%20|\+|\s)+-i(%20|\+|\s)'
+      condition: access and url
+
+  # Shell separator followed by a command (also URL-encoded). The tail is the 4.x (?![=\w]):
+  # "|id=" and "|identity" are parameters, not commands.
+  - metadata:
+      title: "Command injection attempt in URL from {{ source.ip }}"
+      references: ["wazuh4:119981"]
+    level: high
+    tags: [wazuh4.r119981, attack.t1190, attack.t1059.004]
+    mitre: {technique: {id: [T1190, T1059], name: [Exploit Public-Facing Application, Command and Scripting Interpreter]}, subtechnique: {id: [T1059.004], name: ["Command and Scripting Interpreter: Unix Shell"]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i: '(;|\||%3b|%7c|`|%60|\$\(|%24%28|&&|%26%26|%0a)(%20|\+|\s)*(wget|curl|bash|sh|nc|ncat|python3?|perl|php|base64|chmod|id|whoami|uname|cat|rm|busybox|tftp)([^=\w].*)?$'
+      condition: access and url
+
+  # Not just the URL: sprays mostly put it in the User-Agent or Referer (measured on lab nginx).
+  # 4.x matched the raw line; these four fields are what a client controls in it.
+  - metadata:
+      title: "Log4Shell (JNDI) attempt from {{ source.ip }}"
+      references: ["wazuh4:119982"]
+    level: high
+    tags: [wazuh4.r119982, attack.t1190]
+    mitre: {technique: {id: [T1190], name: [Exploit Public-Facing Application]}}
+    detection:
+      access: *access
+      in_url: {url.original|re|i: &jndi '(\$|%24)(\{|%7b)(jndi|lower|upper|env|sys|::-)'}
+      in_agent: {user_agent.original|re|i: *jndi}
+      in_referrer: {http.request.referrer|re|i: *jndi}
+      in_user: {user.name|re|i: *jndi}
+      condition: access and (in_url or in_agent or in_referrer or in_user)
+
+  # A parameter value that is base64 of a shell command. ponytail: only catches the blob when the
+  # command is at its start (aligned); add the two shifted encodings if attackers pad it.
+  # Base64 is case-sensitive: no |i.
+  - metadata:
+      title: "Base64-encoded command in URL from {{ source.ip }}"
+      references: ["wazuh4:119983"]
+    level: high
+    tags: [wazuh4.r119983, attack.t1190, attack.t1027]
+    mitre: {technique: {id: [T1190, T1027], name: [Exploit Public-Facing Application, Obfuscated Files or Information]}}
+    detection:
+      access: *access
+      url:
+        url.original|re: '=(Y3VybC|d2dldC|YmFzaC|L2Jpbi|L3Vzci|L3RtcC|Y2htb2Qg|cHl0aG9u|cGVybC|ZWNobyA|bmMg|c2gg|cm0g)([A-Za-z0-9+%]|/){8,}'
+      condition: access and url
+
+  # PHP stream wrappers (file inclusion, source disclosure, RCE)
+  - metadata:
+      title: "File inclusion / stream wrapper in URL from {{ source.ip }}"
+      references: ["wazuh4:119984"]
+    level: high
+    tags: [wazuh4.r119984, attack.t1190]
+    mitre: {technique: {id: [T1190], name: [Exploit Public-Facing Application]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i: '(php|data|expect|phar|zip|file)(:|%3a)(//|%2f%2f)'
+      condition: access and url
+
+  - metadata:
+      title: "SSRF attempt to cloud metadata in URL from {{ source.ip }}"
+      references: ["wazuh4:119985"]
+    level: high
+    tags: [wazuh4.r119985, attack.t1190, attack.t1552.005]
+    mitre: {technique: {id: [T1190, T1552], name: [Exploit Public-Facing Application, Unsecured Credentials]}, subtechnique: {id: [T1552.005], name: ["Unsecured Credentials: Cloud Instance Metadata API"]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i: '169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200'
+      condition: access and url
+
+  # Read via traversal, LFI or command
+  - metadata:
+      title: "Sensitive system file requested in URL from {{ source.ip }}"
+      references: ["wazuh4:119986"]
+    level: high
+    tags: [wazuh4.r119986, attack.t1190, attack.t1083]
+    mitre: {technique: {id: [T1190, T1083], name: [Exploit Public-Facing Application, File and Directory Discovery]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i: '(/|%2f)etc(/|%2f)(passwd|shadow)|proc(/|%2f)self(/|%2f)environ'
+      condition: access and url
+
+  # Long-held request = HTTP tunnel (suo5, reGeorg, Neo-reGeorg)
+  - metadata:
+      title: "Web request held open 5+ minutes from {{ source.ip }} (possible HTTP tunnel)"
+      references: ["wazuh4:119987"]
+    level: medium
+    tags: [wazuh4.r119987, attack.t1572, attack.t1090]
+    mitre: {technique: {id: [T1572, T1090], name: [Protocol Tunneling, Proxy]}}
+    detection:
+      held: {event.dataset: web-access-timing, event.reason: request held open 5+ minutes}
+      condition: held
+
+  # Upload of a tool / archive, or data pushed through a tunnel
+  - metadata:
+      title: "Large web request (10 MB+) from {{ source.ip }}"
+      references: ["wazuh4:119988"]
+    level: low
+    tags: [wazuh4.r119988, attack.t1105]
+    mitre: {technique: {id: [T1105], name: [Ingress Tool Transfer]}}
+    detection:
+      large: {event.dataset: web-access-timing, http.request.bytes|gte: 10000000}
+      condition: large
+
+  # Probes without select/union/where: a quote right after a parameter value, boolean/comment
+  # tails, time-based functions.
+  - metadata:
+      title: "SQL injection probe in URL from {{ source.ip }}"
+      references: ["wazuh4:119989"]
+    level: medium
+    tags: [wazuh4.r119989, attack.t1190]
+    mitre: {technique: {id: [T1190], name: [Exploit Public-Facing Application]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i:
+          - '=[\w.-]*(''|%27)(%20|\+|\s)*$'
+          - '=[\w.-]*(''|%27)(%20|\+|\s)*(&|--|#|%23|\)|%29|(or|and)(%20|\+|\s))'
+          - '(sleep|benchmark|pg_sleep)(\(|%28)'
+          - 'waitfor(%20|\+|\s)+delay'
+          - '(%20|\+|\s)order(%20|\+|\s)+by(%20|\+|\s)+\d'
+      condition: access and url
+
+  # .env, .git, cloud keys, Spring actuator, phpunit RCE. Low on purpose: every internet scanner sends these.
+  - metadata:
+      title: "Secret/config file probe in URL from {{ source.ip }}"
+      references: ["wazuh4:119925"]
+    level: low
+    tags: [wazuh4.r119925, attack.t1595.003]
+    mitre: {technique: {id: [T1595], name: [Active Scanning]}, subtechnique: {id: [T1595.003], name: ["Active Scanning: Wordlist Scanning"]}}
+    detection:
+      access: *access
+      url:
+        url.original|re|i:
+          - '/\.(env|git/|svn/|aws/|ssh/|htpasswd|docker/config|kube/config)'
+          - '/actuator/(env|heapdump|configprops)'
+          - 'eval-stdin\.php'
+          - '/wp-config\.php\.'
+          - '/(id_rsa|id_ed25519|credentials\.json|secrets\.ya?ml)(\?.*)?$'
+      condition: access and url

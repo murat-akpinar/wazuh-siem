@@ -88,6 +88,29 @@ services:
       - ./config/wazuh_indexer/certs/admin.pem:/usr/share/wazuh-indexer/config/certs/admin.pem
       - ./config/wazuh_indexer/certs/admin-key.pem:/usr/share/wazuh-indexer/config/certs/admin-key.pem
 
+  # Real host logs for the lab, read-only. All of /var/log and not single files: a bind-mounted file
+  # keeps pointing at the old inode after logrotate. Token: setup.sh writes it to .env.
+  wazuh.agent:
+    <<: *lab
+    image: wazuh/wazuh-agent:5.0.0
+    hostname: lab-logs
+    mem_limit: 256m
+    depends_on:
+      wazuh.manager: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "/var/ossec/bin/wazuh-control", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    environment:
+      - WAZUH_ENROLLMENT_TOKEN=${WAZUH_ENROLLMENT_TOKEN:-}
+      - WAZUH_AGENT_NAME=lab-logs
+    volumes:
+      - agent_etc:/var/ossec/etc
+      - ./agent/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - /var/log:/host/log:ro
+
 secrets:
   indexer_credentials: { file: ./config/credentials/indexer.env }
   manager_credentials: { file: ./config/credentials/manager.env }
@@ -100,3 +123,4 @@ volumes:
   manager_multigroups:
   manager_data:
   indexer_data:
+  agent_etc:
