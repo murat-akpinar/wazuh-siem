@@ -151,6 +151,8 @@ In LXC containers auditd does not run: no command monitoring and no whodata (the
 Command monitoring on Linux agents:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
+# default SUSPEND: a full disk stops audit logging for good, even after space is freed
+sudo sed -i -E 's/^(admin_space_left_action|disk_full_action) *=.*/\1 = ROTATE/' /etc/audit/auditd.conf && sudo auditctl --signal reload
 sudo systemctl restart wazuh-agent   # augenrules drops the agent's whodata watches
 ```
 Quarantine active response on Linux agents (119940 → `/var/ossec/quarantine`):

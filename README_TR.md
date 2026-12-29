@@ -151,6 +151,8 @@ LXC container'larında auditd çalışmaz: komut izleme ve whodata olmaz (ajan "
 Linux ajanlarında komut izleme:
 ```sh
 sudo cp agent-setup/linux-audit.rules /etc/audit/rules.d/wazuh.rules && sudo augenrules --load
+# varsayılan SUSPEND: disk dolunca denetim kaydı durur, yer açılsa da kendiliğinden devam etmez
+sudo sed -i -E 's/^(admin_space_left_action|disk_full_action) *=.*/\1 = ROTATE/' /etc/audit/auditd.conf && sudo auditctl --signal reload
 sudo systemctl restart wazuh-agent   # augenrules ajanın whodata izlerini siler
 ```
 Linux ajanlarında karantina active response (119940 → `/var/ossec/quarantine`):
