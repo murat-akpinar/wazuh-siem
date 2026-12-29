@@ -1,0 +1,188 @@
+# Rules on auditd records (agent-setup/linux-audit.rules: every execve, key audit-wazuh-c; reads of the
+# password hashes, key audit-wazuh-r), decoded by the standard auditd integration.
+# Fields: process.executable = exe, process.args = a0..an (already decoded from hex, one array element
+# per argument), process.command_line = the same joined with blanks, user.effective.name = EUID name,
+# user.name = login user (auid; missing for daemons), rule.name = the audit key.
+# Limit: a value above 4096 characters is not indexed, so not matched (4.x saw the whole line).
+# Every rule is evaluated on its own: a webshell's reverse shell is 119953 and 119956 (4.x: 119956).
+#
+# 4.x noise rules (level 0) became exclusions; where no rule here needs one:
+# - 119951 (modulesd self-exec): no rule matches /var/ossec/bin/wazuh-modulesd.
+# - 119952 (agent children: ps dash bash sed grep netstat df last sort id pidof with GID wazuh): only
+#   netstat is also in a rule, see 119959. NEVER widen it to "no login user": webshells have none too.
+title: proje-exec
+category: system-activity
+
+rules:
+  # Web server account ran a program: nginx/apache workers and php-fpm never exec in normal operation,
+  # so this is a webshell or RCE. A container whose web user maps to another host UID (e.g. alpine
+  # nginx = 101) is not covered.
+  # 4.x matched the real user (UID=), which 5.0 does not keep. The effective user is the same except
+  # for a setuid program (sudo, su, pkexec): there the real group is still the web server's.
+  # 33 = www-data on Debian/Ubuntu, 48 = apache on RHEL; nginx has no fixed number: not covered.
+  - metadata:
+      title: "Web server user ran {{ process.command_line }}: possible webshell / RCE"
+      references: ["wazuh4:119953"]
+    level: high
+    tags: [wazuh4.r119953, attack.t1505.003, attack.t1059.004]
+    mitre: {technique: {id: [T1505, T1059], name: [Server Software Component, Command and Scripting Interpreter]}, subtechnique: {id: [T1505.003, T1059.004], name: ["Server Software Component: Web Shell", "Command and Scripting Interpreter: Unix Shell"]}}
+    detection:
+      exec: &exec {event.code: SYSCALL, rule.name: audit-wazuh-c}
+      user: {user.effective.name: [www-data, nginx, apache, httpd, lighttpd]}
+      setuid: {user.effective.id: "0", user.group.id: ["33", "48"]}
+      condition: exec and (user or setuid)
+
+  # base64 binary executed (indicator of an obfuscated payload)
+  - metadata:
+      title: "base64 executed (possible obfuscated command): {{ process.command_line }}"
+      references: ["wazuh4:119950"]
+    level: medium
+    tags: [wazuh4.r119950, attack.t1140, attack.t1027]
+    mitre: {technique: {id: [T1140, T1027], name: [Deobfuscate/Decode Files or Information, Obfuscated Files or Information]}}
+    detection:
+      exec: *exec
+      base64: {process.executable|re|i: '/base64$'}
+      condition: exec and base64
+
+  # Reverse shell (from SOCFortress Linux execve patterns)
+  - metadata:
+      title: "Netcat with command execution: {{ process.command_line }} (reverse/bind shell)"
+      references: ["wazuh4:119955"]
+    level: high
+    tags: [wazuh4.r119955, attack.t1059.004, attack.t1095]
+    mitre: &shell {technique: {id: [T1059, T1095], name: [Command and Scripting Interpreter, Non-Application Layer Protocol]}, subtechnique: {id: [T1059.004], name: ["Command and Scripting Interpreter: Unix Shell"]}}
+    detection:
+      exec: *exec
+      netcat: {process.executable|re: '/(nc|ncat|netcat)(\.[a-z]+)?$'}
+      run: {process.args: ["-e", "-c", "--exec", "--sh-exec", "--lua-exec"]}
+      condition: exec and netcat and run
+
+  - metadata:
+      title: "Reverse shell: /dev/tcp redirect or socat exec: {{ process.command_line }}"
+      references: ["wazuh4:119956"]
+    level: high
+    tags: [wazuh4.r119956, attack.t1059.004, attack.t1095]
+    mitre: *shell
+    detection:
+      exec: *exec
+      devtcp: {process.args|re: '/dev/(tcp|udp)/'}
+      socat:
+        - process.executable|contains: socat
+        - process.command_line|contains: socat
+      address: {process.args|re|i: '^(exec|system):'}
+      condition: exec and (devtcp or (socat and address))
+
+  # Python reverse shell (python -c "import socket,pty..."): socket plus pty/dup2/subprocess in one
+  # argument. 4.x used two lookaheads; both orders written out say the same.
+  - metadata:
+      title: "Python reverse shell: {{ process.executable }} with socket + pty/dup2/subprocess"
+      references: ["wazuh4:119963"]
+    level: high
+    tags: [wazuh4.r119963, attack.t1059.006, attack.t1095]
+    mitre: {technique: {id: [T1059, T1095], name: [Command and Scripting Interpreter, Non-Application Layer Protocol]}, subtechnique: {id: [T1059.006], name: ["Command and Scripting Interpreter: Python"]}}
+    detection:
+      exec: *exec
+      python:
+        - process.executable|re: '/python[0-9.]*$'
+        - user.effective.name: [www-data, nginx, apache, httpd, lighttpd]
+      code:
+        process.args|re:
+          - 'socket.*(pty|dup2|subprocess)'
+          - '(pty|dup2|subprocess).*socket'
+      condition: exec and python and code
+
+  # Container escape set-up: a container that can see the host (privileged, host PID namespace, host root
+  # or the docker socket mounted), or nsenter into PID 1's namespaces. The docker CLI is matched
+  # (compose/API calls are not exec'd with these arguments).
+  - metadata:
+      title: "Container escape set-up: {{ process.command_line }}"
+      references: ["wazuh4:119957"]
+    level: high
+    tags: [wazuh4.r119957, attack.t1611]
+    mitre: {technique: {id: [T1611], name: [Escape to Host]}}
+    detection:
+      exec: *exec
+      docker: {process.executable|re: '^/usr/(local/)?s?bin/(docker|podman|nerdctl)$'}
+      host: {process.args|re: '^(--privileged|--pid=host|(-v=|--volume=)?/:/.*|.*/docker\.sock:.*)$'}
+      nsenter: {process.executable|re: '^/usr/(local/)?s?bin/nsenter$'}
+      pid1: {process.command_line|re: ' (-t 1|--target 1|-t1|--target=1)( .*)?$'}
+      condition: exec and ((docker and host) or (nsenter and pid1))
+
+  # Defense evasion: logs or shell history wiped through a program (e.g. ln -sf /dev/null
+  # ~/.bash_history), or the security/log services stopped. history -c and unset HISTFILE are shell
+  # builtins (no execve): not visible here. "service X stop" ends in "systemctl stop X.service" on systemd
+  # hosts (caught there); RHEL's legacy "service auditd stop" does not.
+  # "systemctl kill -s HUP rsyslog" is logrotate's nightly reopen, not a stop (4.x: a lookahead).
+  # ponytail: a wazuh-agent package upgrade stops the agent via systemctl too (one alert per upgrade).
+  - metadata:
+      title: "Defense evasion: {{ process.command_line }} (logs/history wiped or security service stopped)"
+      references: ["wazuh4:119961"]
+    level: high
+    tags: [wazuh4.r119961, attack.t1070.002, attack.t1070.003, attack.t1562.001]
+    mitre: {technique: {id: [T1070, T1562], name: [Indicator Removal, Impair Defenses]}, subtechnique: {id: [T1070.002, T1070.003, T1562.001], name: ["Indicator Removal: Clear Linux or Mac System Logs", "Indicator Removal: Clear Command History", "Impair Defenses: Disable or Modify Tools"]}}
+    detection:
+      exec: *exec
+      remove: {process.executable|re: '^/usr/s?bin/(truncate|shred|rm|unlink|ln)$'}
+      log: {process.args|re: '^(.*/\.(bash|zsh|sh|python|mysql|psql)_history|/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|kern\.log|audit/audit\.log))$'}
+      empty: {process.executable|re: '^/usr/s?bin/(truncate|shred)$'}
+      anylog: {process.args|re: '^/var/log/'}
+      systemctl: {process.executable|re: '^/usr/s?bin/systemctl$'}
+      stop: {process.args: [stop, disable, mask, kill]}
+      service: {process.args|re: '^(wazuh-agent|auditd|rsyslog|syslog|systemd-journald)(\.service)?$'}
+      reopen: {process.command_line|re: ' kill (-s |--signal |-s|--signal=)(SIG)?(HUP|USR1)( .*)?$'}
+      condition: exec and ((remove and log) or (empty and anylog) or (systemctl and stop and service and not reopen))
+
+  # Run from a world-writable temp dir: a binary there (exe=/tmp/x), or an interpreter given a script
+  # there, absolute (bash /tmp/a.sh) or relative with cwd there (cd /tmp; sh a.sh). Arguments that merely
+  # name a temp file (rm/cat/mktemp) don't match. No exclusion for the agent's group: a dropped binary
+  # run under it must not be silenced.
+  # The position of an argument is only in the command line: an a0 with a blank in it (exec -a "x y")
+  # hides the script.
+  - metadata:
+      title: "Ran from a temp dir: {{ process.executable }} {{ process.command_line }} (dropped payload?)"
+      references: ["wazuh4:119965"]
+    level: high
+    tags: [wazuh4.r119965, attack.t1059.004, attack.t1204.002]
+    mitre: {technique: {id: [T1059, T1204], name: [Command and Scripting Interpreter, User Execution]}, subtechnique: {id: [T1059.004, T1204.002], name: ["Command and Scripting Interpreter: Unix Shell", "User Execution: Malicious File"]}}
+    detection:
+      exec: *exec
+      binary: {process.executable|re: '^/(tmp|var/tmp|dev/shm)/'}
+      interpreter: {process.executable|re: '^/usr/(local/)?bin/(sh|bash|dash|zsh|ksh|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node)$'}
+      absolute: {process.command_line|re: '^[^ ]+ /(tmp|var/tmp|dev/shm)/'}
+      relative: {process.command_line|re: '^[^ ]+ [^-/ ][^/ ]*( .*)?$', process.working_directory: [/tmp, /var/tmp, /dev/shm]}
+      condition: exec and (binary or (interpreter and (absolute or relative)))
+
+  # Discovery command, on its own only information. The burst (119960: 4 of them by one user within a
+  # minute) is counted outside the rules. id/uname/env/find/cat/who are left out: Ubuntu's MOTD runs
+  # them at every SSH login.
+  - metadata:
+      title: "Discovery command: {{ process.executable }}"
+      references: ["wazuh4:119959"]
+    level: informational
+    tags: [wazuh4.r119959, attack.t1082]
+    mitre: {technique: {id: [T1082], name: [System Information Discovery]}}
+    detection:
+      exec: *exec
+      tool: {process.executable|re: '/(whoami|hostname|hostnamectl|ifconfig|ip|ss|netstat|arp|route|lsmod|getent|getcap|crontab|lastlog|w|users|groups)$'}
+      # 119952: the agent lists the open ports with netstat. 5.0 has no group name (GID="wazuh"), so its
+      # working directory (0750 root:wazuh) stands for it.
+      agent: {process.executable|re: '^/usr/s?bin/netstat$', process.working_directory: /var/ossec}
+      condition: exec and tool and not agent
+
+  # Credential access: /etc/shadow or gshadow read by anything but its known readers.
+  - metadata:
+      title: "Password hashes read: {{ file.path }} by {{ process.executable }}"
+      references: ["wazuh4:119958"]
+    level: high
+    tags: [wazuh4.r119958, attack.t1003.008]
+    mitre: {technique: {id: [T1003], name: [OS Credential Dumping]}, subtechnique: {id: [T1003.008], name: ["OS Credential Dumping: /etc/passwd and /etc/shadow"]}}
+    detection:
+      read: {event.code: SYSCALL, rule.name: audit-wazuh-r}
+      file: {file.name: [shadow, shadow-, gshadow, gshadow-]}
+      # 119962: PAM/login stack, account tools, Wazuh's own syscheck/SCA
+      login: {process.executable|re: '^(/usr/(s?bin|lib/openssh|libexec/openssh)/(sshd|sshd-session|sshd-auth|unix_chkpwd|sudo|su|login|cron|crond|atd|passwd|chage|chpasswd|chfn|chsh|newusers|useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|newgrp|sg|vipw|vigr|pwck|grpck|pwconv|grpconv|pwunconv|grpunconv|dpkg|rpm|systemd-sysusers)|/usr/lib/systemd/systemd(-executor)?|/usr/lib(exec)?/polkit(-1)?/polkit-agent-helper-1|/var/ossec/bin/wazuh-(syscheckd|modulesd|agentd))$'}
+      # 119967: debconf and adduser/deluser (perl) read shadow on every apt install: 29 level-12 alerts and
+      # a false offense for one php-fpm install (2026-12-06). ponytail: this is the process name (comm), a
+      # root attacker running perl could rename it.
+      debconf: {process.executable: /usr/bin/perl, process.name: [frontend, dpkg-preconfigu, adduser, deluser, addgroup, delgroup]}
+      condition: read and file and not login and not debconf

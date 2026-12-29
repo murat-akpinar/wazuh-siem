@@ -1,0 +1,169 @@
+# File integrity rules on events of the standard wazuh-fim integration (4.14 and 5.0 agents).
+# who = process.executable / user.name (login user) / user.effective.name, only with whodata.
+# The "not the package manager" rules ask for a known process: without whodata (LXC hosts have no
+# auditd) they stay silent, as in 4.x, otherwise every apt upgrade would raise one alert per file.
+title: proje-fim
+category: system-activity
+
+rules:
+  # Script file added to a web directory = possible webshell
+  - metadata:
+      title: "Script file added to web directory: {{ file.path }} by {{ process.executable }} as {{ user.effective.name }} (login user {{ user.name }})"
+      references: ["wazuh4:119930"]
+    level: high
+    tags: [wazuh4.r119930, attack.t1505.003]
+    mitre: {technique: {id: [T1505], name: [Server Software Component]}, subtechnique: {id: [T1505.003], name: ["Server Software Component: Web Shell"]}}
+    detection:
+      added: {event.dataset: wazuh.fim, event.action: created}
+      script: {file.path|re|i: '(/var/www/|.inetpub.).*\.(php|phtml|jsp|aspx?)$'}
+      # .inetpub. = \inetpub\ (a backslash cannot be written here)
+      condition: added and script
+
+  - metadata:
+      title: "authorized_keys modified: {{ file.path }} by {{ process.executable }} as {{ user.effective.name }} (login user {{ user.name }})"
+      references: ["wazuh4:119931"]
+    level: high
+    tags: [wazuh4.r119931, attack.t1098.004]
+    mitre: {technique: {id: [T1098], name: [Account Manipulation]}, subtechnique: {id: [T1098.004], name: ["Account Manipulation: SSH Authorized Keys"]}}
+    detection:
+      written: &written {event.dataset: wazuh.fim, event.action: [created, modified]}
+      file: {file.path|re: 'authorized_keys$'}
+      condition: written and file
+
+  - metadata:
+      title: "hosts file modified: {{ file.path }} by {{ process.executable }} as {{ user.effective.name }} (login user {{ user.name }})"
+      references: ["wazuh4:119932"]
+    level: high
+    tags: [wazuh4.r119932, attack.t1565.001]
+    mitre: {technique: {id: [T1565], name: [Data Manipulation]}, subtechnique: {id: [T1565.001], name: ["Data Manipulation: Stored Data Manipulation"]}}
+    detection:
+      changed: {event.dataset: wazuh.fim, event.action: modified}
+      file:
+        - file.path: /etc/hosts
+        - file.path|re|i: '.drivers.etc.hosts$'   # "." = the backslash, which cannot be written here
+      condition: changed and file
+
+  # System binary added/changed by something other than the package manager (dropped tool, trojaned
+  # binary). dnf/yum show up as python3.x, so python is excluded too.
+  # ponytail: an attacker writing with python or dpkg/rpm is missed; add a correlation with the package
+  # manager's own log if that matters.
+  - metadata:
+      title: "System binary {{ file.path }} written by {{ process.executable }}, not the package manager"
+      references: ["wazuh4:119933"]
+    level: high
+    tags: [wazuh4.r119933, attack.t1554, attack.t1036.005]
+    mitre: {technique: {id: [T1554, T1036], name: [Compromise Host Software Binary, Masquerading]}, subtechnique: {id: [T1036.005], name: ["Masquerading: Match Legitimate Resource Name or Location"]}}
+    detection:
+      written: *written
+      file: {file.path|re: '^/usr/(local/)?s?bin/'}
+      known: &known {process.executable: '*'}
+      package: &package {process.executable|re: '^/usr/(s?bin|libexec)/(dpkg|rpm|update-alternatives|python3(\.\d+)?|platform-python[^ ]*)$'}
+      condition: written and file and known and not package
+
+  # Persistence points. ponytail: package maintainer scripts that edit these files with sed/perl/cp
+  # (e.g. pam-auth-update) still alert during upgrades; add their process names if upgrades get noisy.
+
+  # /etc/ld.so.preload is loaded into every process; nothing legitimate writes it (rootkit)
+  - metadata:
+      title: "/etc/ld.so.preload written by {{ process.executable }}: library preload rootkit?"
+      references: ["wazuh4:119934"]
+    level: high
+    tags: [wazuh4.r119934, attack.t1574.006]
+    mitre: {technique: {id: [T1574], name: [Hijack Execution Flow]}, subtechnique: {id: [T1574.006], name: ["Hijack Execution Flow: Dynamic Linker Hijacking"]}}
+    detection:
+      written: *written
+      file: {file.path: /etc/ld.so.preload}
+      condition: written and file
+
+  - metadata:
+      title: "sudoers changed by {{ process.executable }}: {{ file.path }}"
+      references: ["wazuh4:119935"]
+    level: high
+    tags: [wazuh4.r119935, attack.t1548.003]
+    mitre: {technique: {id: [T1548], name: [Abuse Elevation Control Mechanism]}, subtechnique: {id: [T1548.003], name: ["Abuse Elevation Control Mechanism: Sudo and Sudo Caching"]}}
+    detection:
+      written: *written
+      file:
+        - file.path: /etc/sudoers
+        - file.path|re: '^/etc/sudoers\.d/'
+      known: *known
+      package: *package
+      condition: written and file and known and not package
+
+  # Account files written directly (echo >> /etc/passwd, uid 0 backdoor) instead of through the account
+  # tools, which also leave auth log records
+  - metadata:
+      title: "Account file {{ file.path }} written directly by {{ process.executable }}, not an account tool"
+      references: ["wazuh4:119936"]
+    level: high
+    tags: [wazuh4.r119936, attack.t1136.001, attack.t1098]
+    mitre: {technique: {id: [T1136, T1098], name: [Create Account, Account Manipulation]}, subtechnique: {id: [T1136.001], name: ["Create Account: Local Account"]}}
+    detection:
+      written: *written
+      file: {file.path: [/etc/passwd, /etc/shadow, /etc/group, /etc/gshadow]}
+      known: *known
+      package: *package
+      tool: {process.executable|re: '^/usr/(s?bin|libexec)/(useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|passwd|chpasswd|chage|chfn|chsh|newusers|vipw|vigr|systemd-sysusers)$'}
+      condition: written and file and known and not package and not tool
+
+  - metadata:
+      title: "Scheduled task / service written by {{ process.executable }}: {{ file.path }}"
+      references: ["wazuh4:119937"]
+    level: high
+    tags: [wazuh4.r119937, attack.t1053.003, attack.t1543.002]
+    mitre: {technique: {id: [T1053, T1543], name: [Scheduled Task/Job, Create or Modify System Process]}, subtechnique: {id: [T1053.003, T1543.002], name: ["Scheduled Task/Job: Cron", "Create or Modify System Process: Systemd Service"]}}
+    detection:
+      written: *written
+      file:
+        file.path|re:
+          - '^/etc/(crontab|anacrontab|cron\..*|systemd/system/[^/]+\.(service|timer))$'
+          - '^/var/spool/cron/'
+      known: *known
+      package: *package
+      condition: written and file and known and not package
+
+  - metadata:
+      title: "PAM / login shell config changed by {{ process.executable }}: {{ file.path }}"
+      references: ["wazuh4:119938"]
+    level: high
+    tags: [wazuh4.r119938, attack.t1556.003, attack.t1546.004]
+    mitre: {technique: {id: [T1556, T1546], name: [Modify Authentication Process, Event Triggered Execution]}, subtechnique: {id: [T1556.003, T1546.004], name: ["Modify Authentication Process: Pluggable Authentication Modules", "Event Triggered Execution: Unix Shell Configuration Modification"]}}
+    detection:
+      written: *written
+      file: {file.path|re: '^/etc/(pam\.d/.*|profile|profile\.d/.*|bash\.bashrc|bashrc|environment)$'}
+      known: *known
+      package: *package
+      condition: written and file and known and not package
+
+  # Ransomware decoys (agent-setup/decoy-files): nothing legitimate writes, deletes or adds files there;
+  # ransomware walking /home, /srv, /root rewrites them.
+  - metadata:
+      title: "Ransomware decoy touched by {{ process.executable }} (login user {{ user.name }}): {{ file.path }}"
+      references: ["wazuh4:119939"]
+    level: high
+    tags: [wazuh4.r119939, attack.t1486, attack.t1485]
+    mitre: {technique: {id: [T1486, T1485], name: [Data Encrypted for Impact, Data Destruction]}}
+    detection:
+      touched: {event.dataset: wazuh.fim, event.action: [created, modified, deleted]}
+      file: {file.path|contains: /.wazuh-decoy/}
+      # 119943: the agent's own first look at the decoys (installed before the agent watched them) is an
+      # "added" reported by wazuh-syscheckd itself, not a process. Changes still alert.
+      baseline: {event.action: created, process.executable: /var/ossec/bin/wazuh-syscheckd}
+      condition: touched and file and not baseline
+
+  # A ransom note or a file with a known ransomware extension in any watched directory. .lock/.enc are
+  # left out (/etc/.pwd.lock, legit tools). Mass encryption outside the watched directories (/home data)
+  # is caught only by the decoys (119939).
+  - metadata:
+      title: "Ransomware output: {{ file.path }} written by {{ process.executable }}"
+      references: ["wazuh4:119944"]
+    level: high
+    tags: [wazuh4.r119944, attack.t1486]
+    mitre: {technique: {id: [T1486], name: [Data Encrypted for Impact]}}
+    detection:
+      written: *written
+      file:
+        file.path|re|i:
+          - '/(how_to_(decrypt|recover|restore)[^/]*|[^/]*(decrypt|restore|recover)_?(my_?)?(files|instructions|data)[^/]*|readme_(for_)?decrypt[^/]*|_readme_\.txt|[^/]*!!!+[^/]*)$'
+          - '\.(encrypted|crypted|crypt|cry|crypto|ransom|wncry|wnry|locky|cerber|akira|lockbit|royal|blackcat|basta|babyk|play|rhysida|8base)$'
+      condition: written and file
