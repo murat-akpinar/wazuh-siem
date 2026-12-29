@@ -308,7 +308,8 @@ def test():
     new = sorted((HERE / "tests").glob("*.log"))
     if not old or not new or not ported:
         sys.exit("no test cases (tests4/, tests/) or nothing deployed in the test space")
-    lines = {p: [l for l in p.read_text().splitlines() if l.strip()] for p in old + new}
+    # not splitlines(): it also splits at the \x1d that auditd puts before its enriched fields
+    lines = {p: [l for l in p.read_text().split("\n") if l.strip()] for p in old + new}
     with ThreadPoolExecutor(8) as pool:
         jobs = {p: [pool.submit(fired, l, integrations, spaces) for l in lines[p]] for p in lines}
     passed, failed, missing = [], [], []

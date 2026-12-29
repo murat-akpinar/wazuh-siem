@@ -2,6 +2,8 @@
 # First start of the 5.0 lab: certificates and passwords with the official v5.0.0 tools, then
 # `up`. Run on the test host from v5/: HOST_IP=192.168.1.130 bash setup.sh
 # Existing certificates/passwords are kept. Needs sudo (the tools set root ownership).
+# Agents: BACKUP=/var/backups/wazuh/manager-<date>.tgz also takes over the agents of the 4.14 manager,
+# before the ports open. Then upgrade-agent.sh for the agent of this host; the others can stay on 4.14.
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${HOST_IP:?address the agents dial, e.g. HOST_IP=192.168.1.130}"
@@ -29,16 +31,11 @@ Y
 fi
 # readable copy of the public CA certificate for content.py (its directory is root only)
 sudo install -m 644 config/root-ca/certs/root-ca.pem config/root-ca.pem
-docker compose up -d --wait wazuh.indexer wazuh.manager
-if ! grep -qs ^WAZUH_ENROLLMENT_TOKEN= .env; then
-  api=https://127.0.0.1:55001
-  jwt=$(printf 'user = "wazuh:%s"\n' "$(grep ^WAZUH_MANAGER_API_PASSWORD= config/credentials/manager.env | cut -d= -f2-)" \
-    | curl -fsS --cacert config/root-ca.pem -K - -X POST "$api/security/user/authenticate?raw=true")
-  # the agent container reaches the manager by its compose name, which is in the certificate
-  token=$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" | curl -fsS --cacert config/root-ca.pem -K - \
-    -H 'Content-Type: application/json' -d '{"address": "wazuh.manager", "embed_ca": true}' \
-    "$api/agents/enrollment-tokens" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
-  (umask 077; echo "WAZUH_ENROLLMENT_TOKEN=$token" >> .env)
+if [ -n "${BACKUP:-}" ]; then
+  # agents that find only 1515 open would ask for a new identity: no agent ports until the import is done
+  printf 'services: {wazuh.manager: {ports: !override ["127.0.0.1:55001:55000"]}}\n' > .no-agents.yml
+  docker compose -f docker-compose.yml -f .no-agents.yml up -d --wait wazuh.indexer wazuh.manager
+  sudo python3 import-agents.py "$BACKUP"
 fi
 docker compose up -d --wait
 python3 content.py deploy

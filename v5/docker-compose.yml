@@ -1,6 +1,6 @@
-# Wazuh 5.0 lab, next to the running 4.14 stack on the same host (own project name, own ports).
-# Based on wazuh-docker v5.0.0 single-node. Differences: host ports moved out of 4.14's way,
-# memory limits, and oom_score_adj so that a memory shortage kills this lab, never 4.14.
+# Wazuh 5.0 (own project name and ports, from the time it ran next to the 4.14 stack).
+# Based on wazuh-docker v5.0.0 single-node. Differences: indexer and API only on loopback,
+# memory limits, and oom_score_adj so that a memory shortage kills this stack before the host's services.
 # Start with v5/setup.sh (certificates and passwords have to exist first).
 name: wazuh5
 
@@ -28,7 +28,9 @@ services:
       memlock: { soft: -1, hard: -1 }
       nofile: { soft: 655360, hard: 655360 }
     ports:
-      - "1517:1517"               # 5.0 agents (4.14 keeps 1514/1515)
+      - "1517:1517"               # 5.0 agents
+      - "1514:1514"               # 4.14 agents (vaultscan, repo): legacy listener
+      - "1515:1515"               # and their enrollment (password protected)
       - "127.0.0.1:55001:55000"
     secrets:
       - { source: manager_credentials, target: wazuh-credentials }
@@ -88,29 +90,6 @@ services:
       - ./config/wazuh_indexer/certs/admin.pem:/usr/share/wazuh-indexer/config/certs/admin.pem
       - ./config/wazuh_indexer/certs/admin-key.pem:/usr/share/wazuh-indexer/config/certs/admin-key.pem
 
-  # Real host logs for the lab, read-only. All of /var/log and not single files: a bind-mounted file
-  # keeps pointing at the old inode after logrotate. Token: setup.sh writes it to .env.
-  wazuh.agent:
-    <<: *lab
-    image: wazuh/wazuh-agent:5.0.0
-    hostname: lab-logs
-    mem_limit: 256m
-    depends_on:
-      wazuh.manager: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD", "/var/ossec/bin/wazuh-control", "status"]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
-    environment:
-      - WAZUH_ENROLLMENT_TOKEN=${WAZUH_ENROLLMENT_TOKEN:-}
-      - WAZUH_AGENT_NAME=lab-logs
-    volumes:
-      - agent_etc:/var/ossec/etc
-      - ./agent/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
-      - /var/log:/host/log:ro
-
   wazuh.dashboard:
     <<: *lab
     image: wazuh/wazuh-dashboard:5.0.0
@@ -158,6 +137,5 @@ volumes:
   manager_multigroups:
   manager_data:
   indexer_data:
-  agent_etc:
   dashboard_config:
   dashboard_custom:
