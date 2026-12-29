@@ -164,9 +164,10 @@ rules:
     detection:
       exec: *exec
       tool: {process.executable|re: '/(whoami|hostname|hostnamectl|ifconfig|ip|ss|netstat|arp|route|lsmod|getent|getcap|crontab|lastlog|w|users|groups)$'}
-      # 119952: the agent lists the open ports with netstat. 5.0 has no group name (GID="wazuh"), so its
+      # 119952: the agent lists the open ports with netstat, the 5.0 rootcheck with ss (two dozen in a
+      # second after every agent start: a false 119960 on 2026-12-29). 5.0 has no group name (GID="wazuh"), so its
       # working directory (0750 root:wazuh) stands for it.
-      agent: {process.executable|re: '^/usr/s?bin/netstat$', process.working_directory: /var/ossec}
+      agent: {process.executable|re: '^/usr/s?bin/(netstat|ss)$', process.working_directory: /var/ossec}
       condition: exec and tool and not agent
 
   # Credential access: /etc/shadow or gshadow read by anything but its known readers.

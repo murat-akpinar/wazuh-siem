@@ -5,12 +5,14 @@
   content.py test             replay tests4/ (4.x cases) and tests/ (5.0 cases) on the test space
   content.py promote-custom   promote test -> custom, one detector per integration (live detection)
   content.py blocklist        download the attacker feeds into lists/blocklist-ip (then deploy, promote-custom)
+  content.py blocklist-refresh  the same, and publish only the lists: rules/ and unpublished drafts stay as
+                              they are (worker.py runs this every 6 h)
   content.py selfcheck        offline check of the regex translation
 
-Runs on the lab host in ~/wazuh5; tests4/ is a copy of the repo's tests/, blocklist-update of
-manager/integrations/blocklist-update.
+Runs on the lab host in ~/wazuh5; tests4/ is a copy of the repo's tests/, integrations/ of
+manager/integrations/.
 """
-import base64, http.client, importlib.machinery, importlib.util, json, socket, ssl, sys, time
+import base64, fcntl, http.client, importlib.machinery, importlib.util, json, os, socket, ssl, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,13 +23,30 @@ CM = "/_plugins/_content_manager"
 SAP = "/_plugins/_security_analytics"
 AUTHOR = "wazuh-proje"
 STANDARD_ON = ["nginx"]  # standard integrations that ship disabled and that we need
+INDEXER = os.environ.get("INDEXER_ADDR", "127.0.0.1:9201").split(":")  # inside compose: wazuh.indexer:9200
+# Tactics of the techniques our rules use, named like the standard rules name them (5.0 split "Defense
+# Evasion"). load() adds them to the rules; dashboards and the offense score (worker.py) read them.
+TACTICS = {
+    ("TA0043", "Reconnaissance"): "T1595",
+    ("TA0001", "Initial Access"): "T1078 T1190",
+    ("TA0002", "Execution"): "T1053 T1059 T1204 T1574",
+    ("TA0003", "Persistence"): "T1053 T1078 T1098 T1136 T1505 T1543 T1546 T1554 T1556",
+    ("TA0004", "Privilege Escalation"): "T1053 T1078 T1098 T1543 T1546 T1548 T1611",
+    ("TA0005", "Stealth"): "T1027 T1036 T1070 T1078 T1140 T1574",
+    ("TA0112", "Defense Impairment"): "T1556 T1562",
+    ("TA0006", "Credential Access"): "T1003 T1110 T1552 T1556",
+    ("TA0007", "Discovery"): "T1016 T1033 T1049 T1082 T1083",
+    ("TA0008", "Lateral Movement"): "T1021 T1570",
+    ("TA0011", "Command and Control"): "T1090 T1095 T1105 T1572",
+    ("TA0040", "Impact"): "T1485 T1486 T1565",
+}
 
 
 # --- indexer API ---------------------------------------------------------------------------
 class Indexer(http.client.HTTPSConnection):
-    """The certificate only names wazuh.indexer; the port is published on loopback."""
+    """The certificate only names wazuh.indexer; on the host the port is published on loopback."""
     def connect(self):
-        self.sock = self._context.wrap_socket(socket.create_connection(("127.0.0.1", 9201), 60),
+        self.sock = self._context.wrap_socket(socket.create_connection(INDEXER, 60),
                                               server_hostname="wazuh.indexer")
 
 
@@ -168,6 +187,11 @@ def load():
             r["detection"] = {k: v if k == "condition" else translate(v) for k, v in r["detection"].items()}
             r["logsource"] = {"product": f["title"]}
             r["metadata"]["author"] = AUTHOR
+            if techniques := r.get("mitre", {}).get("technique", {}).get("id"):
+                hit = [k for k, v in TACTICS.items() if set(v.split()) & set(techniques)]
+                if lost := set(techniques) - set(" ".join(TACTICS.values()).split()):
+                    raise ValueError(f"no tactic in TACTICS for {lost}")
+                r["mitre"] = r["mitre"] | {"tactic": {"id": [i for i, _ in hit], "name": [n for _, n in hit]}}
             r.setdefault("enabled", True)
             r.setdefault("status", "stable")
         for d in f.setdefault("decoders", []):
@@ -240,9 +264,11 @@ def refresh():
     api("POST", "/wazuh-threatintel-*/_refresh")
 
 
-def promote(space):
+def promote(space, only=None):
     refresh()
     changes = api("GET", f"{CM}/promote?space={space}")["changes"]
+    if only:
+        changes = {k: v if k == only else [] for k, v in changes.items()}
     n = sum(map(len, changes.values()))
     if n:
         api("POST", f"{CM}/promote", {"space": space, "changes": changes})
@@ -320,12 +346,15 @@ def deploy():
 # --- test ----------------------------------------------------------------------------------
 def fired(line, integrations, spaces):
     """4.x IDs (or titles) of our rules that match one log line, like the live path: every space
-    decodes its own copy, and a detector only sees events of its integration's category."""
+    decodes its own copy, and a detector only sees events of its integration's category. A line that is
+    an event document already (tests/worker.log, what worker.py writes) skips the decoding."""
     location = "/var/log/nginx/access.log" if " HTTP/" in line else "/var/log/auth.log"
     hits = set()
-    for space in spaces:
-        r = api("POST", f"{CM}/logtest/normalization",
-                {"space": space, "queue": 1, "location": location, "event": line})
+    ready = line.startswith('{"@timestamp"')
+    for space in spaces[:1] if ready else spaces:
+        r = {"message": {"output": json.loads(line)}} if ready else api(
+            "POST", f"{CM}/logtest/normalization",
+            {"space": space, "queue": 1, "location": location, "event": line})
         if not isinstance(r["message"], dict) or "output" not in r["message"]:
             raise SystemExit(f"normalization failed in {space}: {json.dumps(r)[:400]}")
         event = r["message"]["output"]
@@ -343,7 +372,9 @@ def fired(line, integrations, spaces):
 
 def test():
     integrations = documents("integrations", "test")
-    ported = set().union(*map(rule_ids, documents("rules", "test")))
+    # rules on worker.py's documents cannot fire on the 4.x log lines: tests/worker.log and worker.py --selftest
+    ported = set().union(*(rule_ids(r) for r in documents("rules", "test")
+                           if r["logsource"]["product"] != "proje-worker"))
     spaces = ["standard"] + (["test"] if documents("decoders", "test") else [])
     old = sorted((HERE / "tests4").glob("*.log"))
     new = sorted((HERE / "tests").glob("*.log"))
@@ -367,12 +398,16 @@ def test():
             sys.exit(f"{p.name}: {len(lines[p])} log lines, {len(want)} expectations")
         for n, (w, j) in enumerate(zip(want, jobs[p]), 1):
             w, got = set(w.split()) - {"-"}, j.result()
+            if got != w:  # right after a deploy the first parallel logtests of an integration can find nothing
+                time.sleep(2)
+                got = fired(lines[p][n - 1], integrations, spaces)
             text = f"tests/{p.name}:{n} -> {' '.join(sorted(w)) or 'silent'}"
             passed.append(text) if got == w else failed.append(f"{text}, got {' '.join(sorted(got)) or 'nothing'}")
     for label, group in ("ok   ", passed), ("todo ", missing), ("FAIL ", failed):
         for g in group:
             print(label, g)
-    print(f"{len(passed)} pass, {len(failed)} fail, {len(missing)} not ported yet ({len(lines)} files)")
+    print(f"{len(passed)} pass, {len(failed)} fail, {len(missing)} 4.x IDs without a 5.0 log rule "
+          f"(worker.py or dropped) ({len(lines)} files)")
     return 1 if failed else 0
 
 
@@ -403,16 +438,65 @@ def promote_custom():
         print(f"{'~' if old else '+'} detector {name} ({len(want)} rules)")
 
 
+def script_4x(name):
+    """A script of manager/integrations as a module: its logic is reused, its 4.x input and output are not."""
+    path = next(d / name for d in (HERE / "integrations", HERE.parent / "manager/integrations") if d.is_dir())
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(m)
+    return m
+
+
+def lock():
+    """A deploy by hand and the worker's refresh must not mix. Held until the returned file is closed."""
+    (HERE / "lists").mkdir(exist_ok=True)
+    f = open(HERE / "lists/.lock", "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def keep_last(build, keys):
+    """build() of the 4.x downloader, but a feed that comes back empty, as an error page or cut off (under
+    a tenth of its entries) keeps the entries it had."""
+    def wrapped(old, feeds):
+        new = build(old, feeds).splitlines()
+        have = {l.split(":", 1)[0] for l in new}
+        for name, entries in feeds.items():
+            last = [l for l in old if l.endswith(f":feed:{name}")]
+            if last and sum(len(keys(e)) for e in entries) < len(last) / 10:
+                print(f"blocklist: {name} has {len(entries)} entries, keeping the last {len(last)}")
+                new += [l for l in last if l.split(":", 1)[0] not in have]
+        return "".join(l + "\n" for l in new)
+    return wrapped
+
+
 def blocklist():
     """The 4.x feed downloader, pointed at our list and without the 4.x ruleset reload."""
-    loader = importlib.machinery.SourceFileLoader("blocklist_update", str(HERE / "blocklist-update"))
-    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(m)
+    m = script_4x("blocklist-update")
     m.LIST, m.CACHE = str(HERE / "lists/blocklist-ip"), str(HERE / "lists/cache")
-    m.SYSTEM_CA, m.reload_ruleset = None, lambda: None
+    m.SYSTEM_CA, m.reload_ruleset = os.environ.get("SSL_CERT_FILE"), lambda: None
+    m.build = keep_last(m.build, m.keys)
     (HERE / "lists").mkdir(exist_ok=True)
     Path(m.LIST).touch()
     m.main()
+
+
+def blocklist_refresh():
+    """New lists into draft -> test -> custom. Only KVDBs that exist and changed are touched, so a rule file
+    somebody is editing or a draft under test is never published from here."""
+    blocklist()
+    want = {title(k): k for f in load() for k in f["kvdbs"] if title(k).startswith("blocklist-ip-")}
+    refresh()
+    n = 0
+    for old in documents("kvdbs", "draft"):
+        new = want.get(title(old))
+        if new and differs(new, old):
+            api("PUT", f"{CM}/kvdbs/{old['id']}", {"resource": new})
+            n += 1
+    print(f"blocklist: {n} lists changed")
+    promote("draft", "kvdbs")
+    promote("test", "kvdbs")
 
 
 def selfcheck():
@@ -430,12 +514,17 @@ def selfcheck():
         raise AssertionError(bad)
     assert differs({"a": {"b": 1}}, {"a": {"b": 2}}) and not differs({"a": 1}, {"a": 1, "id": 3})
     assert differs({"content": {"a": 1}}, {"content": {"a": 1, "b": 1}})
+    build = keep_last(lambda old, feeds: "".join(f"{e}:feed:{n}\n" for n in feeds for e in feeds[n]), lambda e: [e])
+    assert build(["1:feed:a", "2:feed:b"], {"a": [], "b": ["3"]}) == "3:feed:b\n1:feed:a\n"
+    assert build([], {"a": []}) == ""
     print(f"ok, {sum(len(f['rules']) for f in load())} rules load")
 
 
 if __name__ == "__main__":
     commands = {"deploy": deploy, "test": test, "promote-custom": promote_custom, "blocklist": blocklist,
-                "selfcheck": selfcheck}
+                "blocklist-refresh": blocklist_refresh, "selfcheck": selfcheck}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
+    if sys.argv[1] in ("deploy", "promote-custom", "blocklist", "blocklist-refresh"):
+        held = lock()
     sys.exit(commands[sys.argv[1]]())

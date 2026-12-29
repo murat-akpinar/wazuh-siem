@@ -37,8 +37,11 @@ if [ -n "${BACKUP:-}" ]; then
   docker compose -f docker-compose.yml -f .no-agents.yml up -d --wait wazuh.indexer wazuh.manager
   sudo python3 import-agents.py "$BACKUP"
 fi
+# needs the repo's manager/integrations copied to ./integrations (content.py and worker.py import from it)
+mkdir -p lists worker-data   # before `up`: docker would create them for root
+# another uid than 1000: put WORKER_UID=<uid> into .env
 docker compose up -d --wait
-# needs ../manager/integrations/blocklist-update copied here; without the feeds only the manual entries match
+# without the feeds only the manual entries match
 python3 content.py blocklist || echo 'no blocklist feeds'
 python3 content.py deploy
 python3 content.py promote-custom

@@ -124,6 +124,43 @@ services:
       - dashboard_config:/usr/share/wazuh-dashboard/config
       - dashboard_custom:/usr/share/wazuh-dashboard/plugins/wazuh/public/assets/custom
 
+  # Correlation, UEBA, health, KEV, blocklist refresh (worker.py). The manager image only for its python
+  # with PyYAML: no image of our own to build. `unhealthy` = no complete cycle for 10 minutes; a hung one
+  # kills itself after 15, `restart` starts it again. New worker.py/content.py/integrations: restart it.
+  wazuh.worker:
+    <<: *lab
+    image: wazuh/wazuh-manager:5.0.0
+    hostname: wazuh.worker
+    mem_limit: 256m
+    user: "${WORKER_UID:-1000}:${WORKER_UID:-1000}"   # owner of lists/ and config/credentials on the host
+    group_add: ["101"]                                # wazuh-manager in the image: may run its python
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    init: true
+    depends_on:
+      wazuh.indexer: { condition: service_healthy }
+    entrypoint: ["/var/wazuh-manager/framework/python/bin/python3", "-u", "-B", "/wazuh5/worker.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "[ $$(( $$(date +%s) - $$(stat -c %Y /data/alive) )) -lt 600 ]"]
+      interval: 60s
+      timeout: 5s
+      retries: 1
+      start_period: 5m
+    environment:
+      - INDEXER_ADDR=wazuh.indexer:9200
+      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+    volumes:
+      - ./worker-data:/data         # state; a directory, a new volume would belong to root
+      - ./worker.py:/wazuh5/worker.py:ro
+      - ./content.py:/wazuh5/content.py:ro
+      - ./integrations:/wazuh5/integrations:ro
+      - ./rules:/wazuh5/rules:ro
+      - ./lists:/wazuh5/lists
+      - ./config/root-ca.pem:/wazuh5/config/root-ca.pem:ro
+      - ./config/credentials/indexer.env:/wazuh5/config/credentials/indexer.env:ro
+
 secrets:
   indexer_credentials: { file: ./config/credentials/indexer.env }
   manager_credentials: { file: ./config/credentials/manager.env }

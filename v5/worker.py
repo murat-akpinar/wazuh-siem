@@ -1,0 +1,723 @@
+#!/usr/bin/env python3
+"""The detections of the 4.x integrations that need more than one event, for Wazuh 5.0 (its rules see one
+event at a time and the manager runs no scripts any more). Compose service wazuh.worker, stdlib + PyYAML.
+
+  worker.py               run forever (JOBS at the bottom: what, how often)
+  worker.py once [JOB]    run every job (or one) now
+  worker.py --selftest    offline check of the logic
+
+It reads events and findings from the indexer and writes its results as documents into
+wazuh-events-v5-security, with the agent they are about and the 4.x rule ID in event.code. rules/worker.yml
+turns them into findings, so they look like every other alert. The logic of the 4.x scripts
+(manager/integrations/) is imported where it did not change.
+
+State: /data/worker.db (worker-data/ on the host). Every result has a fixed ID made from what it is about, and is
+remembered in `sent`: a restart, or a crash between writing and committing, repeats no alert.
+"""
+import hashlib, json, os, re, signal, sqlite3, sys, time, traceback
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import content
+from content import api
+
+DATA = Path(os.environ.get("WORKER_DATA", "/data"))
+EVENTS, FINDINGS, OUT = "wazuh-events-v5-*", "wazuh-findings-v5-*", "wazuh-events-v5-security"
+LEVELS = {"informational": 3, "low": 5, "medium": 8, "high": 12, "critical": 14}   # as 4.x numbers
+MINUTE, HOUR, DAY = 60, 3600, 86400
+LAG = 150             # s; a login or command is judged after this: findings come up to 2 min after their event
+KEEP = 30 * DAY       # history of logins and attackers
+FIRST = 25 * HOUR     # how far the first run (or one after a long stop) looks back
+MANAGER = {"id": "000", "name": "wazuh.manager"}
+
+offense, ueba, webshell, kev = map(content.script_4x, ("custom-offense", "ueba-check", "webshell-source", "kev-check"))
+
+
+# --- time, indexer, state --------------------------------------------------------------------
+def ts(s):
+    return datetime.fromisoformat(s).timestamp()
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def g(d, path, default=None):
+    for k in path.split("."):
+        d = d.get(k) if isinstance(d, dict) else None
+    return default if d is None else d
+
+
+def since(t):
+    return {"range": {"@timestamp": {"gte": iso(t)}}}
+
+
+def fetch(index, filters, fields):
+    """All hits, oldest first."""
+    r = api("POST", f"/{index}/_search?scroll=2m", {"size": 2000, "sort": [{"@timestamp": "asc"}], "_source": fields,
+                                                    "query": {"bool": {"filter": filters}}})
+    while r["hits"]["hits"]:
+        yield from r["hits"]["hits"]
+        r = api("POST", "/_search/scroll", {"scroll": "2m", "scroll_id": r["_scroll_id"]})
+    api("DELETE", "/_search/scroll", {"scroll_id": r["_scroll_id"]})
+
+
+def aggregate(index, filters, aggs, must_not=()):
+    r = api("POST", f"/{index}/_search", {"size": 0, "aggs": aggs, "query": {
+        "bool": {"filter": filters, "must_not": list(must_not)}}})
+    return r.get("aggregations", {})
+
+
+def db_open(path):
+    db = offense.db_open(str(path))   # tables ev, fired
+    db.executescript("""
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS kv(k PRIMARY KEY, v);
+      CREATE TABLE IF NOT EXISTS seen(id PRIMARY KEY, ts) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS sent(id PRIMARY KEY, ts) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS agents(name PRIMARY KEY, doc);
+      -- what happened, one row per event. kind: login, fail, attack (web), cmd / file (by the web server
+      -- user), recon. done: 0 not judged yet, 1 judged, 2 used up by an alert (recon)
+      CREATE TABLE IF NOT EXISTS act(id, kind, ts, agent, ip, user, what, extra, done, PRIMARY KEY(id, kind)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS act_ip ON act(ip, kind, ts);
+      CREATE INDEX IF NOT EXISTS act_user ON act(user, kind, ts);
+      CREATE INDEX IF NOT EXISTS act_open ON act(done, kind, ts);
+      CREATE TABLE IF NOT EXISTS volume(metric, agent, slot, n, PRIMARY KEY(metric, agent, slot)) WITHOUT ROWID;
+    """)
+    db.execute("INSERT OR IGNORE INTO agents VALUES (?,?)", (MANAGER["name"], json.dumps({"agent": MANAGER})))
+    db.commit()
+    return db
+
+
+def get(db, k, default=None):
+    row = db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+    return row[0] if row else default
+
+
+def put(db, k, v):
+    db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (k, v))
+
+
+def new(db, table, row):
+    """Insert; False if the key was there."""
+    return db.execute(f"INSERT OR IGNORE INTO {table} VALUES ({','.join('?' * len(row))})", row).rowcount == 1
+
+
+def remember_agent(db, src):
+    w = src.get("wazuh", {})
+    if name := g(w, "agent.name"):
+        doc = json.dumps({"agent": w["agent"]} | ({"cluster": w["cluster"]} if "cluster" in w else {}), sort_keys=True)
+        db.execute("INSERT INTO agents VALUES (?,?) ON CONFLICT(name) DO UPDATE SET doc=excluded.doc "
+                   "WHERE doc<>excluded.doc", (name, doc))
+    return name or MANAGER["name"]
+
+
+# --- output ----------------------------------------------------------------------------------
+def document(db, code, key, reason, agent, at=None, detail=None, ip=None, user=None, fields=None):
+    row = db.execute("SELECT doc FROM agents WHERE name=?", (agent,)).fetchone()
+    doc_id = hashlib.sha1(f"{code}|{key}".encode()).hexdigest()
+    doc = {"@timestamp": iso(time.time()), "message": reason,
+           "event": {"kind": "alert", "category": ["intrusion_detection"], "type": ["info"],
+                     "dataset": "proje-worker", "code": code, "reason": reason[:4000],
+                     "original": json.dumps(detail or {}, ensure_ascii=False)[:4000]},
+           "wazuh": (json.loads(row[0]) if row else {"agent": {"name": agent}}) | {
+               "event": {"id": doc_id}, "space": {"name": "custom"},
+               "integration": {"name": "proje-worker", "category": "security"}},
+           "related": {"user": [user] if user else [], "ip": [ip] if ip else []}} | (fields or {})
+    if at:
+        doc["event"]["start"] = iso(at)
+    if ip:
+        doc["source"] = {"ip": ip}
+    if user:
+        doc["user"] = {"name": user}
+    return doc_id, doc
+
+
+def write(doc_id, doc):
+    try:
+        api("PUT", f"/{OUT}/_create/{doc_id}", doc)
+    except SystemExit as e:
+        if "-> 409" not in str(e):   # 409: written before a crash that lost the commit
+            raise
+
+
+def emit(db, code, key, reason, agent, **more):
+    """Write one result, once per (code, key)."""
+    doc_id, doc = document(db, code, key, reason, agent, **more)
+    if not new(db, "sent", (doc_id, time.time())):
+        return False
+    write(doc_id, doc)
+    print(f"{code} {agent}: {reason}"[:400], flush=True)
+    return True
+
+
+# --- collect ---------------------------------------------------------------------------------
+def cursor(db, name, overlap, first):
+    """Where to read from. Overlap: documents get searchable (events) or are made (findings) later than
+    their @timestamp says; what was read before is recognised by its ID."""
+    last = get(db, f"cursor:{name}")
+    put(db, f"cursor:{name}", time.time())
+    return max(last - overlap, time.time() - FIRST) if last else time.time() - first
+
+
+SSH_FAIL = re.compile(r"^(Failed \S+ for |Connection closed by (authenticating|invalid) user )")
+
+
+def collect_logins(db):
+    """Remote logins and failed ones. ponytail: sshd only (system-auth), what runs on our hosts."""
+    first_run = get(db, "cursor:logins") is None
+    start = cursor(db, "logins", 10 * MINUTE, FIRST)
+    for h in fetch(EVENTS, [since(start), {"term": {"event.dataset": "system-auth"}}, {"exists": {"field": "source.ip"}},
+                            {"terms": {"event.action": ["logged-in", "authentication-failure", "connection-closed"]}}],
+                   ["@timestamp", "event.action", "message", "source.ip", "user.name", "wazuh"]):
+        s = h["_source"]
+        login = s["event"]["action"] == "logged-in"
+        if not login and not SSH_FAIL.match(s.get("message", "")):
+            continue
+        t = ts(s["@timestamp"])
+        # the first run only learns from the past, it does not judge it
+        done = int(not login or (first_run and t < time.time() - HOUR))
+        new(db, "act", (h["_id"], "login" if login else "fail", t, remember_agent(db, s), s["source"]["ip"],
+                        g(s, "user.name", "?"), None, None, done))
+
+
+CMD_RULES = set(webshell.CMD_RULES)
+POSTURE = {"wazuh-sca", "wazuh-vd", "wazuh-rootcheck", "wazuh-it-hygiene"}   # scans, not activity
+
+
+def code_of(rule):
+    return next(iter(sorted(content.rule_ids(rule))), None)
+
+
+def by_web_user(s):
+    return g(s, "user.effective.name") in webshell.WEB_USERS or (
+        g(s, "user.effective.id") == "0" and g(s, "user.group.id") in ("33", "48"))   # as rule 119953
+
+
+def as_alert(s):
+    """A finding in the shape of a 4.x alert, or None if 4.x would not have sent it to the offense engine
+    (level 7+, web from 5)."""
+    w, rule = s["wazuh"], s["wazuh"]["rule"]
+    integration, code, level = g(w, "integration.name"), code_of(rule), LEVELS[rule["level"]]
+    web = g(w, "integration.category") == "applications"
+    if level < (5 if web else 7) or integration in POSTURE:
+        return None
+    if integration == "wazuh-fim" and not code and offense.PKG_WRITER.match(g(s, "process.executable", "")):
+        return None   # a package upgrade
+    if not code and NOISE.match(rule["title"]):
+        return None
+    groups = ["web"] if web else ["offense"] if code in ("119901", "119902", "119903") else \
+        ["kev"] if code in ("119970", "119971", "119972") else []
+    # the audit log names the login user on every command: not a sign against that user
+    user = None if integration == "auditd" else g(s, "user.name")
+    return {"id": g(w, "event.id"), "agent": w.get("agent", {}), "data": {"srcip": g(s, "source.ip"), "dstuser": user},
+            "rule": {"id": code or rule["id"], "level": level, "description": rule["title"], "groups": groups,
+                     "mitre": {"tactic": g(rule, "mitre.tactic.name", [])}}}
+
+
+# Stock rules that fire on our hosts all day without an attack (measured 2026-12-29: 45 min of ubuntu gave
+# 39 "Firewall rule deleted" (high) from docker and k3s). They stay visible, they only do not score.
+NOISE = re.compile(r"Firewall rule |Audit configuration changed")
+
+
+def collect_findings(db):
+    """New findings -> act (web attacks, web server user's commands and files, recon) and the offense score."""
+    start = cursor(db, "findings", HOUR, HOUR)
+    events = {}
+    for h in fetch(FINDINGS, [since(start), {"bool": {"should": [
+            {"terms": {"wazuh.rule.level": ["low", "medium", "high", "critical"]}},
+            {"term": {"wazuh.rule.tags": "wazuh4.r119959"}}]}}],
+            ["@timestamp", "event.start", "source.ip", "user", "process.executable", "process.command_line", "file.path",
+             "http.response.status_code", "wazuh"]):
+        s = h["_source"]
+        t = ts(s["@timestamp"])
+        if not new(db, "seen", (h["_id"], t)):
+            continue
+        agent, code, level = remember_agent(db, s), code_of(s["wazuh"]["rule"]), LEVELS[s["wazuh"]["rule"]["level"]]
+        when, eid, ip = ts(g(s, "event.start", s["@timestamp"])), g(s, "wazuh.event.id", h["_id"]), g(s, "source.ip")
+        exe, line = g(s, "process.executable", ""), g(s, "process.command_line")
+        if g(s, "wazuh.integration.category") == "applications" and ip and level >= 8:
+            new(db, "act", (eid, "attack", t, agent, ip, None, s["wazuh"]["rule"]["title"],
+                            g(s, "http.response.status_code"), 1))
+        if code in CMD_RULES and by_web_user(s):
+            new(db, "act", (eid, "cmd", when, agent, None, None, exe, line or "", 0))
+        if code == "119930" and by_web_user(s):
+            new(db, "act", (eid, "file", when, agent, None, None, g(s, "file.path", ""), None, 0))
+        if code == "119959":
+            new(db, "act", (eid, "recon", when, agent, None, g(s, "user.effective.name", "?"), exe, line, 0))
+        # one event can give several findings (each 5.0 rule is on its own), 4.x gave one alert: the highest counts
+        # (of two equal ones ours, its title says more)
+        if a := as_alert(s):
+            rank = (a["rule"]["level"], bool(code))
+            if eid not in events or rank > events[eid][2]:
+                events[eid] = (t, a, rank)
+    score = SimpleNamespace(execute=db.execute, commit=lambda: None)   # run() commits, after the results are written
+    for t, a, _ in sorted(events.values(), key=lambda e: e[0]):
+        for ev in offense.process(a, score, t):
+            o = ev["offense"]
+            code = {"medium": "119901", "high": "119902", "critical": "119903"}[o["severity"]]
+            top = "; ".join(r.split(": ", 1)[1] for r in o["top_rules"][:3])
+            emit(db, code, f"{o['entity_type']}|{o['entity']}|{a['id']}", f"{o['summary']} | {top}",
+                 (ev["_agent"] or MANAGER)["name"], at=o["first_seen"], detail=o,
+                 ip=o["entity"] if o["entity_type"] == "srcip" else None,
+                 user=o["entity"] if o["entity_type"] == "user" else None)
+
+
+# --- logins ----------------------------------------------------------------------------------
+def rows(db, sql, *args):
+    return db.execute("SELECT id, kind, ts, agent, ip, user, what, extra FROM act WHERE " + sql, args).fetchall()
+
+
+def server_ips():
+    """ip -> {(name, name)} of the monitored servers: inventory, and what the manager sees (4.14 agents have no
+    inventory in 5.0)."""
+    hits = []
+    for h in api("POST", "/wazuh-states-inventory-networks/_search", {
+            "size": 10000, "_source": ["wazuh.agent.name", "interface.name", "network.ip"]})["hits"]["hits"]:
+        s = h["_source"]
+        hits += [(g(s, "wazuh.agent.name"), g(s, "interface.name", ""), ip) for ip in aslist(g(s, "network.ip"))]
+    for b in aggregate("wazuh-metrics-agents", [since(time.time() - DAY)], {"a": {
+            "terms": {"field": "wazuh.agent.name", "size": 1000},
+            "aggs": {"ip": {"terms": {"field": "wazuh.agent.host.ip", "size": 20}}}}})["a"]["buckets"]:
+        hits += [(b["key"], "", i["key"]) for i in b["ip"]["buckets"]]
+    return ueba.server_ips([{"_source": {"agent": {"id": n, "name": n}, "interface": {"name": i}, "network": {"ip": ip}}}
+                            for n, i, ip in hits])
+
+
+def aslist(v):
+    return v if isinstance(v, list) else [] if v is None else [v]
+
+
+def hot_agents():
+    """{agent: titles} with a high alert of ours in the last 24 h (stock ones are too noisy to call a host
+    compromised). Posture, health and unusual logins do not count."""
+    skip = [f"wazuh4.r{c}" for c in (119915, 119916, 119917, 119918, 119920, 119921, 119922, 119923, 119924, 119964,
+                                    119970, 119971, 119972)]
+    a = aggregate(FINDINGS, [since(time.time() - DAY), {"terms": {"wazuh.rule.level": ["high", "critical"]}},
+                             {"prefix": {"wazuh.rule.tags": "wazuh4.r"}}],
+                  {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000},
+                         "aggs": {"r": {"terms": {"field": "wazuh.rule.title", "size": 3}}}}},
+                  [{"terms": {"wazuh.rule.tags": skip}}])
+    return {b["key"]: "; ".join(r["key"] for r in b["r"]["buckets"]) for b in a["a"]["buckets"]}
+
+
+def burst(times, n=8, span=120):
+    """n of the (sorted) times within span seconds: stock 4.x rule 5763."""
+    return any(b - a <= span for a, b in zip(times, times[n - 1:]))
+
+
+def judge_logins(db):
+    logins = rows(db, "done=0 AND kind='login' AND ts<=? ORDER BY ts", time.time() - LAG)
+    ips = hot = None
+    for eid, _, t, agent, ip, user, *_ in logins:
+        out = lambda code, key, reason, **detail: emit(db, code, key, reason, agent, at=t, ip=ip, user=user, detail=detail)
+        who = f"{ip}|{agent}|{user}"
+        # 119910: 8 failures in 2 min, then in within 5 min
+        fails = rows(db, "ip=? AND kind='fail' AND ts BETWEEN ? AND ? ORDER BY ts", ip, t - 420, t)
+        if burst([f[2] for f in fails]) and t - fails[-1][2] <= 300:
+            out("119910", f"{who}|{fails[-1][0]}", f"{len(fails)} failed logins in the 7 minutes before", failed=len(fails))
+        # 119913: a web attack answered with 2xx in the last 10 min
+        hit = rows(db, "ip=? AND kind='attack' AND ts BETWEEN ? AND ? AND extra BETWEEN 200 AND 299 ORDER BY ts DESC",
+                   ip, t - 600, t)
+        if hit:
+            out("119913", f"{who}|{hit[0][0]}", f"{hit[0][6]} on {hit[0][3]}", attacks=[h[6] for h in hit[:20]])
+        # 119914: any attack in 30 days. Up to two failed logins are typing errors (4.x counted one)
+        past = rows(db, "ip=? AND kind='attack' AND ts BETWEEN ? AND ? ORDER BY ts", ip, t - KEEP, t - 1)
+        fails = db.execute("SELECT count(*), min(ts), max(ts), group_concat(DISTINCT agent) FROM act WHERE ip=? AND "
+                           "kind='fail' AND ts BETWEEN ? AND ?", (ip, t - KEEP, t - 1)).fetchone()
+        if past or fails[0] >= 3:
+            what = list(dict.fromkeys(p[6] for p in past))[:5] + ([f"{fails[0]} failed SSH logins"] if fails[0] >= 3 else [])
+            targets = sorted({p[3] for p in past} | set((fails[3] or "").split(",") if fails[0] >= 3 else []))
+            begin = min([p[2] for p in past[:1]] + ([fails[1]] if fails[0] >= 3 else []))
+            out("119914", f"{who}|{iso(t)[:10]}", f"{', '.join(targets)} since {iso(begin)[:16]}: {'; '.join(what)}",
+                first_attack=iso(begin), targets=targets, attacks=what)
+        # 119922-119924: unlike the user's last 30 days
+        args = (user, t - KEEP, t)
+        one = lambda col: {r[0] for r in db.execute(
+            f"SELECT DISTINCT {col} FROM act WHERE user=? AND kind='login' AND ts>? AND ts<?", args)}
+        n = db.execute("SELECT count(*) FROM act WHERE user=? AND kind='login' AND ts>? AND ts<?", args).fetchone()[0]
+        if n >= ueba.MIN_LOGINS:
+            known, why, hour = one("ip"), [], int(iso(t)[11:13])
+            if ip not in known:
+                why.append("new_ip")
+            if agent not in one("agent"):
+                why.append("new_host")
+            if n >= ueba.MIN_LOGINS_HOUR and not one("CAST(strftime('%H', ts, 'unixepoch') AS INT)") & {
+                    (hour + d) % 24 for d in (-1, 0, 1)}:
+                why.append("odd_hour")
+            if why:
+                out("119922" if "new_ip" not in why else "119923" if len(why) == 1 else "119924", eid,
+                    f"{', '.join(why)}; known: {', '.join(sorted(known))[:300]}", reasons=why, hour_utc=hour, history_logins=n)
+        # 119918, 119919: from one of our own servers
+        if ips is None:
+            ips = server_ips()
+        if ips.get(ip, set()) - {(agent, agent)}:
+            hot = hot_agents() if hot is None else hot
+            lat = ueba.lateral((user, agent, agent, ip, None), ips, hot)["lateral"]
+            pivot = lat["pivot"] == "yes"
+            out("119919" if pivot else "119918", f"{who}|{iso(t)[:13]}", f"{lat['source_agent']} -> {agent}" + (
+                f"; {lat['source_agent']} raised in the last 24 h: {lat['source_alerts']}" if pivot else ""), **lat)
+        db.execute("UPDATE act SET done=1 WHERE id=? AND kind='login'", (eid,))
+
+
+# --- commands --------------------------------------------------------------------------------
+def judge_commands(db):
+    # 119960: 4 recon commands with 2+ programs in 60 s by one user; then the count starts again
+    for eid, _, t, agent, _, user, *_ in rows(db, "done=0 AND kind='recon' ORDER BY ts"):
+        near = rows(db, "done<2 AND kind='recon' AND user=? AND agent=? AND ts BETWEEN ? AND ? ORDER BY ts", user, agent, t - 60, t)
+        db.execute("UPDATE act SET done=1 WHERE id=? AND kind='recon' AND done=0", (eid,))
+        if len(near) >= 4 and len({r[6] for r in near}) >= 2:
+            lines = list(dict.fromkeys(r[7] or r[6] for r in near))
+            emit(db, "119960", eid, f"{len(near)} recon commands in 60 s by {user} on {agent}: {', '.join(lines)[:400]}",
+                 agent, at=near[0][2], user=user, detail={"commands": lines})
+            db.executemany("UPDATE act SET done=2 WHERE id=? AND kind='recon'", [(r[0],) for r in near])
+    # 119966, 119968: the web request behind a command or file of the web server user
+    todo = rows(db, "done=0 AND kind IN ('cmd', 'file') AND ts<=? ORDER BY ts", time.time() - LAG)
+    if not todo:
+        return
+    day = lambda t: datetime.fromtimestamp(t, timezone.utc)
+    reqs = {}
+    # ponytail: one query over the whole span; many requests between two far apart commands are read in vain
+    for h in fetch(EVENTS, [{"term": {"wazuh.integration.name": "apache-http"}}, {"exists": {"field": "source.ip"}},
+                            {"terms": {"wazuh.agent.name": sorted({r[3] for r in todo})}},
+                            {"range": {"event.start": {"gte": iso(todo[0][2] - webshell.WINDOW),
+                                                       "lte": iso(todo[-1][2] + webshell.WINDOW)}}}],
+                   ["event.start", "source.ip", "url.original", "wazuh.agent.name"]):
+        s = h["_source"]
+        reqs.setdefault(s["wazuh"]["agent"]["name"], []).append(
+            (day(ts(s["event"]["start"])), s["source"]["ip"], g(s, "url.original", ""), h["_id"]))
+    for kind in ("cmd", "file"):
+        mine = [(day(r[2]), r[6], r[3], r[3], r[7] if kind == "cmd" else None) for r in todo if r[1] == kind]
+        for ev in webshell.pair(mine, reqs):
+            w, ip = ev["webshell"], ev["srcip"]
+            what = {"process": {"command_line": w.get("cmdlines") or w["commands"]}} if kind == "cmd" else {
+                "file": {"path": w["files"]}}
+            code = "119966" if kind == "cmd" else "119968"
+            emit(db, code, f"{w['agent']}|{w['request_time']}|{ip}|{w['url']}",
+                 f"{ip} {w['url']} -> {w.get('cmdlines') or w.get('commands') or w.get('files')}", w["agent"],
+                 at=datetime.fromisoformat(w["request_time"]).timestamp(), ip=ip, detail=w,
+                 fields=what | {"url": {"original": w["url"]}})
+    db.executemany("UPDATE act SET done=1 WHERE id=? AND kind=?", [(r[0], r[1]) for r in todo])
+
+
+# --- volume ----------------------------------------------------------------------------------
+SLOT = 600
+MIN_SLOTS = 2 * DAY // SLOT      # history an agent needs before it is judged
+METRICS = {   # name: (index, filters, cardinality field or None for a count, below this nothing is unusual)
+    "commands": (EVENTS, [{"term": {"event.code": "SYSCALL"}}, {"term": {"rule.name": "audit-wazuh-c"}}], None, 300),
+    "different programs": (EVENTS, [{"term": {"event.code": "SYSCALL"}}, {"term": {"rule.name": "audit-wazuh-c"}}],
+                           "process.executable", 40),
+    "failed logins": (EVENTS, [{"term": {"event.dataset": "system-auth"}},
+                               {"term": {"event.action": "authentication-failure"}}], None, 10),
+    "web requests": (EVENTS, [{"term": {"wazuh.integration.name": "apache-http"}}], None, 200),
+    "alerts": (FINDINGS, [{"terms": {"wazuh.rule.level": ["medium", "high", "critical"]}}], None, 30),
+}
+
+
+def unusual_volume(n, history, floor):
+    """0, 1 (1.5 times) or 2 (3 times what only 1 of 200 slots exceeds)."""
+    if len(history) < MIN_SLOTS:
+        return 0
+    usual = max(sorted(history)[int(len(history) * 0.995)], floor)
+    return 2 if n >= 3 * usual else 1 if n >= 1.5 * usual else 0
+
+
+def volume(db):
+    """ponytail: no time of day or weekday; per-hour baselines if a host has a quiet night worth watching."""
+    end = int((time.time() - LAG) // SLOT)       # first slot that is not complete
+    begin = max(int(get(db, "volume:next", 0)), end - FIRST // SLOT)
+    if begin >= end:
+        return
+    span = {"range": {"@timestamp": {"gte": iso(begin * SLOT), "lt": iso(end * SLOT)}}}
+    for metric, (index, filters, field, _) in METRICS.items():
+        a = aggregate(index, [span, *filters], {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}, "aggs": {
+            "t": {"date_histogram": {"field": "@timestamp", "fixed_interval": f"{SLOT}s", "min_doc_count": 1},
+                  "aggs": {"n": {"cardinality": {"field": field}}} if field else {}}}}},
+            [{"term": {"wazuh.integration.name": "proje-worker"}}])
+        for b in a.get("a", {}).get("buckets", []):
+            for t in b["t"]["buckets"]:
+                new(db, "volume", (metric, b["key"], int(t["key"] // 1000 // SLOT), t["n"]["value"] if field else t["doc_count"]))
+    for metric, agent, slot, n in db.execute("SELECT * FROM volume WHERE slot>=? ORDER BY slot", (begin,)).fetchall():
+        oldest = db.execute("SELECT min(slot) FROM volume WHERE agent=?", (agent,)).fetchone()[0]
+        oldest = max(oldest, slot - 14 * DAY // SLOT)
+        past = [r[0] for r in db.execute("SELECT n FROM volume WHERE metric=? AND agent=? AND slot>=? AND slot<?",
+                                         (metric, agent, oldest, slot))]
+        past += [0] * (slot - oldest - len(past))      # only slots with events are stored
+        if grade := unusual_volume(n, past, METRICS[metric][3]):
+            emit(db, "119921" if grade == 2 else "119920", f"{agent}|{metric}|{slot * SLOT // HOUR}",
+                 f"{n} {metric} in 10 min on {agent}, usually up to {sorted(past)[int(len(past) * 0.995)]}", agent,
+                 at=slot * SLOT, detail={"metric": metric, "value": n, "history_slots": len(past)})
+    put(db, "volume:next", end)
+
+
+# --- CISA KEV --------------------------------------------------------------------------------
+def kev_check(db):
+    """Every known exploited CVE per agent, repeated once a week while it is not fixed (4.x: every day)."""
+    kev.CACHE, kev.SYSTEM_CA = str(DATA / "kev.json"), os.environ.get("SSL_CERT_FILE")
+    catalog = kev.kev_catalog()
+    a = aggregate("wazuh-states-vulnerabilities", [{"terms": {"vulnerability.id": sorted(catalog)}}], {"a": {
+        "multi_terms": {"size": 10000, "terms": [{"field": "wazuh.agent.name"}, {"field": "vulnerability.id"}]},
+        "aggs": {"pkg": {"terms": {"field": "package.name", "size": 50}},
+                 "sev": {"terms": {"field": "vulnerability.severity", "size": 1}},
+                 "facing": {"filter": {"term": {"wazuh.agent.groups": kev.EXPOSED_GROUP}}}}}})
+    buckets = a.get("a", {}).get("buckets", [])
+    exposed = {b["key"][0] for b in buckets if b["facing"]["doc_count"]} | {
+        n for n, d in db.execute("SELECT name, doc FROM agents") if kev.EXPOSED_GROUP in g(json.loads(d), "agent.groups", [])}
+    for b in buckets:
+        b["key"] = [b["key"][0], *b["key"]]
+    for ev in kev.events(catalog, buckets, exposed):
+        k, agent = ev["kev"], ev["_agent"]["name"]
+        code = "119972" if k["internet_facing"] == "yes" else "119971" if k["ransomware"] == "Known" else "119970"
+        emit(db, code, f"{agent}|{k['cve']}|{int(time.time() // (7 * DAY))}",
+             f"{k['cve']} {k['name']} affects {k['packages']}", agent, detail=k,
+             fields={"vulnerability": {"id": k["cve"], "severity": k["severity"]}, "package": {"name": k["packages"]}})
+    print(f"kev: {len(catalog)} CVEs in the catalog, {len(buckets)} agent/CVE hits", flush=True)
+
+
+# --- health ----------------------------------------------------------------------------------
+def fail(db, check, detail, key):
+    emit(db, "119916", f"{check}|{key}", f"{check}: {detail}", MANAGER["name"], detail={"check": check})
+
+
+def health(db):
+    """One alert per outage: the key is when the last sign of life came."""
+    now = time.time()
+    a = aggregate(EVENTS, [since(now - DAY)], {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}, "aggs": {
+        "last": {"max": {"field": "@timestamp"}},
+        "audit": {"filter": {"term": {"wazuh.integration.name": "auditd"}}, "aggs": {"last": {"max": {"field": "@timestamp"}}}}}}},
+        [{"term": {"wazuh.integration.name": "proje-worker"}}])
+    for b in a.get("a", {}).get("buckets", []):
+        last, audit = b["last"]["value"] / 1000, (b["audit"]["last"]["value"] or 0) / 1000
+        if last < now - HOUR:
+            # ponytail: an agent removed on purpose gives one of these
+            emit(db, "119964", f"{b['key']}|{int(last)}", f"no events from {b['key']} since {iso(last)[:16]} (agent stopped, "
+                 "killed or cut off?)", b["key"], at=last)
+        elif audit and audit < now - HOUR:
+            emit(db, "119917", f"{b['key']}|{int(audit)}", f"no auditd events from {b['key']} since {iso(audit)[:16]}, other "
+                 "logs still arrive (auditd stopped, suspended on a full disk, or rules removed?)", b["key"], at=audit)
+    ok = db.execute("PRAGMA quick_check").fetchone()[0]
+    if ok != "ok":
+        fail(db, "worker_db", ok, int(now // DAY))
+    for f in (content.HERE / "lists/cache").glob("*"):
+        if f.stat().st_mtime < now - 3 * DAY:
+            fail(db, "blocklist", f"feed {f.name} not downloaded since {iso(f.stat().st_mtime)[:16]}", f"{f.name}|{int(now // DAY)}")
+    if not api("GET", "/wazuh-states-vulnerabilities/_count")["count"]:
+        fail(db, "vulnerabilities", "no CVE of any agent in the indexer: the scan has not run, 119970-119972 are blind", int(now // DAY))
+
+
+def canary(db):
+    """Worker document -> rule -> finding, the way of every result here."""
+    now, last = time.time(), get(db, "canary")
+    if last:
+        doc_id, sent = json.loads(last)
+        if now - sent > 5 * MINUTE and not api("POST", f"/{FINDINGS}/_count", {
+                "query": {"term": {"wazuh.event.id": doc_id}}})["count"]:
+            fail(db, "canary", f"canary of {iso(sent)[:16]} gave no finding (detector or indexer broken)", doc_id)
+    doc_id, _ = document(db, "119915", int(now), "", MANAGER["name"])
+    emit(db, "119915", int(now), "canary", MANAGER["name"])
+    put(db, "canary", json.dumps([doc_id, now]))
+
+
+def blocklist(db):
+    with content.lock():
+        content.blocklist_refresh()
+
+
+def cleanup(db):
+    now = time.time()
+    # ponytail: every failed login is a row for 30 days, 100 a minute are about 1 GB; add them up per day if that happens
+    for table, col, age in (("act", "ts", KEEP), ("seen", "ts", 2 * DAY), ("sent", "ts", KEEP), ("fired", "ts", DAY),
+                            ("volume", "slot * 600", 15 * DAY)):
+        db.execute(f"DELETE FROM {table} WHERE {col} < ?", (now - age,))
+
+
+JOBS = {   # in this order
+    "logins": (MINUTE, collect_logins), "findings": (MINUTE, collect_findings),
+    "judge-logins": (MINUTE, judge_logins), "judge-commands": (MINUTE, judge_commands),
+    "volume": (5 * MINUTE, volume), "health": (10 * MINUTE, health), "canary": (HOUR, canary),
+    "kev": (6 * HOUR, kev_check), "blocklist": (6 * HOUR, blocklist), "cleanup": (DAY, cleanup),
+}
+
+
+def run(db, name):
+    """One job = one transaction: if it fails, it starts again from the same state."""
+    every, job = JOBS[name]
+    try:
+        job(db)
+        put(db, f"ran:{name}", time.time())
+        put(db, f"failed:{name}", 0)
+        db.commit()
+        return True
+    except (Exception, SystemExit) as e:   # content.py leaves with SystemExit on an API error
+        db.rollback()
+        traceback.print_exc()
+        n = get(db, f"failed:{name}", 0) + 1
+        put(db, f"failed:{name}", n)
+        put(db, f"ran:{name}", time.time() - every + min(every, 10 * MINUTE))
+        db.commit()
+        if n >= 3:   # not the first: the indexer restarts now and then
+            try:
+                fail(db, "worker_job", f"{name} failed {n} times: {e!r}"[:400], f"{name}|{int(time.time() // (6 * HOUR))}")
+                db.commit()
+            except (Exception, SystemExit) as again:
+                db.rollback()
+                print(f"cannot report it: {again}", flush=True)
+        return False
+
+
+def main():
+    db = db_open(DATA / "worker.db")
+    while True:
+        begin = time.time()
+        signal.alarm(15 * MINUTE)   # a hung cycle kills the process, docker starts it again
+        ok = [run(db, name) for name, (every, _) in JOBS.items() if begin - get(db, f"ran:{name}", 0) >= every - 5]
+        if all(ok):
+            (DATA / "alive").touch()   # compose healthcheck
+        time.sleep(max(1, MINUTE - (time.time() - begin)))
+
+
+# --- selftest --------------------------------------------------------------------------------
+def selftest():
+    import tempfile
+    global fetch, write, server_ips, hot_agents
+    d = Path(tempfile.mkdtemp())
+    db, out, source = db_open(d / "worker.db"), [], {EVENTS: [], FINDINGS: []}
+    write = lambda doc_id, doc: out.append(doc)
+    fetch = lambda index, filters, fields: iter(source[index])
+    server_ips, hot_agents = lambda: {"10.0.0.6": {("db01", "db01")}}, lambda: {}
+    now = time.time()
+    old = now - LAG - 100     # judged at once
+    n = iter(range(10**6))
+
+    def took():
+        codes = [o["event"]["code"] for o in out]
+        out.clear()
+        return codes
+
+    def login(t, ip, user="murat", agent="web01", action="logged-in", message="Accepted publickey for x"):
+        return {"_id": f"l{next(n)}", "_source": {"@timestamp": iso(t), "event": {"action": action}, "message": message,
+                "source": {"ip": ip}, "user": {"name": user}, "wazuh": {"agent": {"id": "1", "name": agent}}}}
+
+    def finding(t, code, level, category="system-activity", integration="auditd", tactics=(), eid=None, **more):
+        return {"_id": f"f{next(n)}", "_source": {"@timestamp": iso(t), "event": {"start": iso(t)}, **more, "wazuh": {
+            "agent": {"id": "1", "name": "web01"}, "event": {"id": eid or f"e{next(n)}"},
+            "integration": {"name": integration, "category": category},
+            "rule": {"id": f"u{code}", "title": f"title {code}", "level": level, "tags": [f"wazuh4.r{code}"] if code else [],
+                     "mitre": {"tactic": {"name": list(tactics)}}}}}}
+
+    def go(*jobs):
+        for j in jobs:
+            assert run(db, j), j
+        return took()
+    logins = lambda *docs: (source.update({EVENTS: list(docs)}), go("logins", "judge-logins"))[1]
+    put(db, "cursor:logins", now - HOUR)     # not the first run
+
+    # the first five logins of a user are the baseline; the same address again is silent
+    assert logins(*(login(old - 9000 + i, "10.0.0.5") for i in range(6))) == []
+    # a new address alerts once, not per login, and a second read of the same events repeats nothing
+    burst_ = [login(old - 8000, "203.0.113.9"), login(old - 7999, "203.0.113.9")]
+    assert logins(*burst_) == ["119923"] and logins(*burst_) == []
+    assert logins(login(old - 7000, "203.0.113.10", agent="db02")) == ["119924"]
+    # from another server of ours; the pivot when that one is hot
+    assert logins(login(old - 6000, "10.0.0.6", "backup")) == ["119918"]
+    hot_agents = lambda: {"db01": "Webshell"}
+    assert logins(login(old - 1000, "10.0.0.6", "backup")) == ["119919"]
+    # brute force, then in; the same address 6 min later is only a known attacker (once a day)
+    bad = [login(old - 900 + i, "198.51.100.7", "root", action="authentication-failure", message="Failed password for root")
+           for i in range(8)]
+    assert logins(*bad, login(old - 880, "198.51.100.7", "root")) == ["119910", "119914"]
+    assert logins(login(old - 500, "198.51.100.7", "root")) == []
+    # two typing errors are no attack
+    assert logins(*(login(old - 400 + i, "198.51.100.8", "x", action="authentication-failure", message="Failed password for x")
+                    for i in range(2)), login(old - 390, "198.51.100.8", "x")) == []
+    assert not burst([0, 20, 40, 60, 80, 100, 110, 121]) and burst([0, 20, 40, 60, 80, 100, 110, 120])
+
+    # web attack answered 200, then a login from there
+    web = lambda t, code, level="high", ip="198.51.100.30", tactics=(), status=200: finding(
+        t, code, level, "applications", "apache-http", tactics, source={"ip": ip}, http={"response": {"status_code": status}})
+    findings = lambda *docs, jobs=("findings", "judge-commands"): (source.update({FINDINGS: list(docs)}), go(*jobs))[1]
+    one = web(old - 300, "119986", tactics=["Discovery"])
+    assert findings(one) == []
+    assert logins(login(old - 200, "198.51.100.30", "x")) == ["119913", "119914"]
+    # a second kind of attack from that address opens an offense, once; the event's lower findings do not count
+    two = web(old - 299, "119981", tactics=["Execution"])
+    low = finding(old - 299, None, "medium", "applications", "apache-http", eid=two["_source"]["wazuh"]["event"]["id"],
+                  source={"ip": "198.51.100.30"})
+    assert findings(one, low, two) == []     # 12 + 12 + 10 = 34
+    assert findings(web(old - 298, "119982", tactics=["Impact"])) == ["119901"]
+    assert db.execute("SELECT count(*) FROM ev WHERE entity='198.51.100.30'").fetchone()[0] == 3
+    # what 4.x never sent to the offense engine
+    assert as_alert(finding(now, None, "low")["_source"]) is None
+    assert as_alert(finding(now, None, "high", integration="wazuh-sca")["_source"]) is None
+    fim = lambda exe: finding(now, None, "medium", integration="wazuh-fim", process={"executable": exe})["_source"]
+    assert as_alert(fim("/usr/bin/dpkg")) is None and as_alert(fim("/usr/bin/cp"))
+    assert as_alert(finding(now, "119901", "high")["_source"])["rule"]["groups"] == ["offense"]
+    cmd = finding(now, "119953", "high", user={"name": "murat"})["_source"]
+    assert as_alert(cmd)["data"]["dstuser"] is None      # auditd: the login user of the session
+
+    # a crash after writing, before the commit: written again under the same ID, state from before
+    source[FINDINGS] = [web(now - 50 + i, c, ip="192.0.2.1", tactics=[c]) for i, c in enumerate(("119980", "119983", "119984"))]
+    before = db.execute("SELECT count(*) FROM seen").fetchone()[0]
+    collect_findings(db)
+    ids = [o["wazuh"]["event"]["id"] for o in out]
+    db.rollback()
+    out.clear()
+    assert ids and db.execute("SELECT count(*) FROM seen").fetchone()[0] == before
+    collect_findings(db)
+    db.commit()
+    assert [o["wazuh"]["event"]["id"] for o in out] == ids and took()
+    db.close()
+    db = db_open(d / "worker.db")     # restart: nothing again
+    assert go("findings", "judge-commands", "judge-logins") == []
+
+    # recon: 4 commands with 2 programs in 60 s, then the count starts again
+    recon = lambda t, exe: finding(t, "119959", "informational", process={"executable": exe}, user={"effective": {"name": "x"}})
+    assert findings(*(recon(old + i, "/usr/bin/id") for i in range(5))) == []
+    assert findings(*(recon(old + 100 + i, e) for i, e in enumerate(["/usr/bin/id", "/usr/bin/w", "/usr/bin/id", "/usr/bin/id",
+                                                                     "/usr/bin/w"]))) == ["119960"]
+    # webshell: command and upload of the web server user get the request's address; root's command does not
+    www = {"effective": {"name": "www-data"}}
+    source[EVENTS] = [{"_id": "r1", "_source": {"event": {"start": iso(old)}, "source": {"ip": "192.0.2.50"},
+                       "url": {"original": "/up/s.php?c=id"}, "wazuh": {"agent": {"name": "web01"}}}}]
+    run(db, "findings")
+    took()
+    got = findings(finding(old + 1, "119953", "high", process={"executable": "/usr/bin/id", "command_line": "id"}, user=www),
+                   finding(old + 1, "119956", "high", process={"executable": "/usr/bin/bash", "command_line": "bash"},
+                           user={"effective": {"name": "root", "id": "0"}, "group": {"id": "0"}}),
+                   finding(old + 1, "119930", "high", integration="wazuh-fim", file={"path": "/var/www/s.php"}, user=www),
+                   jobs=["findings"])
+    assert run(db, "judge-commands")
+    docs = {o["event"]["code"]: o for o in out}
+    assert docs["119966"]["process"]["command_line"] == "id" and docs["119966"]["source"]["ip"] == "192.0.2.50", docs
+    assert docs["119968"]["file"]["path"] == "/var/www/s.php" and took() and go("judge-commands") == []
+
+    quiet = [5] * MIN_SLOTS
+    assert [unusual_volume(v, quiet, 10) for v in (14, 15, 30)] == [0, 1, 2]
+    assert unusual_volume(500, quiet[1:], 10) == 0 and unusual_volume(500, [400] * 9 + quiet, 10) == 0
+
+    # a failing job is rolled back, reported on the third time, and does not stop the others
+    def broken(db):
+        new(db, "seen", ("half", 1))
+        raise SystemExit("GET / -> 500")
+    JOBS["broken"] = (MINUTE, broken)
+    sys.stderr = open(os.devnull, "w")
+    assert [run(db, "broken") for _ in range(3)] == [False] * 3 and took() == ["119916"]
+    sys.stderr = sys.__stderr__
+    assert not db.execute("SELECT 1 FROM seen WHERE id='half'").fetchone()
+
+    # every code written here has a rule
+    import yaml
+    rules = set().union(*map(content.rule_ids, yaml.safe_load((content.HERE / "rules/worker.yml").read_text())["rules"]))
+    assert rules == set(re.findall(r'"(119\d{3})"', Path(__file__).read_text().split("# --- selftest")[0])) - {"119930", "119959"}
+    print("worker selftest ok")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+    elif sys.argv[1:2] == ["once"]:
+        state = db_open(DATA / "worker.db")
+        sys.exit(not all([run(state, name) for name in sys.argv[2:] or JOBS]))
+    else:
+        main()

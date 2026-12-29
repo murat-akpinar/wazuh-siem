@@ -1,0 +1,141 @@
+# Results of worker.py: everything that needs more than one event (5.0 rules see one event at a time).
+# The worker decides, writes one document into wazuh-events-v5-security with the agent it is about and
+# the 4.x rule ID in event.code; the rules here only give it a level and a title. Details for the
+# analyst are in event.original (JSON) of the finding.
+title: proje-worker
+category: security
+
+rules:
+  # --- offense: findings of one source IP, user or server added up over an hour (4.x integrations/custom-offense)
+  - metadata: {title: "OFFENSE (medium): {{ event.reason }}", references: ["wazuh4:119901"]}
+    level: high
+    tags: [wazuh4.r119901]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119901"}, condition: worker}
+
+  - metadata: {title: "OFFENSE (high): {{ event.reason }}", references: ["wazuh4:119902"]}
+    level: high
+    tags: [wazuh4.r119902]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119902"}, condition: worker}
+
+  - metadata: {title: "OFFENSE (critical): {{ event.reason }}", references: ["wazuh4:119903"]}
+    level: critical
+    tags: [wazuh4.r119903]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119903"}, condition: worker}
+
+  # --- a login and what its source address did before
+  - metadata: {title: "Successful SSH login after brute force: {{ source.ip }} as {{ user.name }} ({{ event.reason }})", references: ["wazuh4:119910"]}
+    level: high
+    tags: [wazuh4.r119910, attack.t1110, attack.t1078]
+    mitre: {technique: {id: [T1110, T1078], name: [Brute Force, Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119910"}, condition: worker}
+
+  - metadata: {title: "Successful login after successful web attack from the same IP: {{ source.ip }} as {{ user.name }} ({{ event.reason }})", references: ["wazuh4:119913"]}
+    level: high
+    tags: [wazuh4.r119913, attack.t1190, attack.t1078]
+    mitre: {technique: {id: [T1190, T1078], name: [Exploit Public-Facing Application, Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119913"}, condition: worker}
+
+  - metadata: {title: "Login by {{ user.name }} from {{ source.ip }}, which attacked before: {{ event.reason }}", references: ["wazuh4:119914"]}
+    level: high
+    tags: [wazuh4.r119914, attack.t1078, attack.t1110]
+    mitre: {technique: {id: [T1078, T1110], name: [Valid Accounts, Brute Force]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119914"}, condition: worker}
+
+  - metadata: {title: "Login from another monitored server: {{ user.name }} from {{ source.ip }} ({{ event.reason }})", references: ["wazuh4:119918"]}
+    level: low
+    tags: [wazuh4.r119918, attack.t1021.004]
+    mitre: {technique: {id: [T1021], name: [Remote Services]}, subtechnique: {id: [T1021.004], name: ["Remote Services: SSH"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119918"}, condition: worker}
+
+  - metadata: {title: "Lateral movement: {{ user.name }} logged in from {{ source.ip }} ({{ event.reason }})", references: ["wazuh4:119919"]}
+    level: high
+    tags: [wazuh4.r119919, attack.t1021.004, attack.t1570]
+    mitre: {technique: {id: [T1021, T1570], name: [Remote Services, Lateral Tool Transfer]}, subtechnique: {id: [T1021.004], name: ["Remote Services: SSH"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119919"}, condition: worker}
+
+  # --- a login unlike the last 30 days of the user (4.x integrations/ueba-check)
+  - metadata: {title: "Unusual login: {{ user.name }} from {{ source.ip }} ({{ event.reason }})", references: ["wazuh4:119922"]}
+    level: low
+    tags: [wazuh4.r119922]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119922"}, condition: worker}
+
+  - metadata: {title: "Login from a new IP: {{ user.name }} from {{ source.ip }} ({{ event.reason }})", references: ["wazuh4:119923"]}
+    level: medium
+    tags: [wazuh4.r119923, attack.t1078]
+    mitre: {technique: {id: [T1078], name: [Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119923"}, condition: worker}
+
+  - metadata: {title: "Unusual login in several ways: {{ user.name }} from {{ source.ip }} ({{ event.reason }})", references: ["wazuh4:119924"]}
+    level: high
+    tags: [wazuh4.r119924, attack.t1078]
+    mitre: {technique: {id: [T1078], name: [Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119924"}, condition: worker}
+
+  # --- commands
+  - metadata: {title: "Discovery burst: {{ event.reason }}", references: ["wazuh4:119960"]}
+    level: high
+    tags: [wazuh4.r119960, attack.t1082, attack.t1033, attack.t1016, attack.t1049]
+    mitre: {technique: {id: [T1082, T1033, T1016, T1049], name: [System Information Discovery, System Owner/User Discovery, System Network Configuration Discovery, System Network Connections Discovery]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119960"}, condition: worker}
+
+  - metadata: {title: "Webshell: {{ source.ip }} requested {{ url.original }}, which ran: {{ process.command_line }} (candidate source)", references: ["wazuh4:119966"]}
+    level: high
+    tags: [wazuh4.r119966, attack.t1505.003]
+    mitre: {technique: {id: [T1505], name: [Server Software Component]}, subtechnique: {id: [T1505.003], name: ["Server Software Component: Web Shell"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119966"}, condition: worker}
+
+  - metadata: {title: "Webshell upload: {{ source.ip }} sent {{ url.original }}, which wrote {{ file.path }} (candidate source)", references: ["wazuh4:119968"]}
+    level: high
+    tags: [wazuh4.r119968, attack.t1505.003, attack.t1105]
+    mitre: {technique: {id: [T1505, T1105], name: [Server Software Component, Ingress Tool Transfer]}, subtechnique: {id: [T1505.003], name: ["Server Software Component: Web Shell"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119968"}, condition: worker}
+
+  # --- volume per server against its own last 14 days (4.x: anomaly detection plugin, not in 5.0)
+  - metadata: {title: "Anomaly: {{ event.reason }}", references: ["wazuh4:119920"]}
+    level: medium
+    tags: [wazuh4.r119920]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119920"}, condition: worker}
+
+  - metadata: {title: "Strong anomaly: {{ event.reason }}", references: ["wazuh4:119921"]}
+    level: high
+    tags: [wazuh4.r119921]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119921"}, condition: worker}
+
+  # --- CISA KEV
+  - metadata: {title: "Actively exploited {{ vulnerability.id }} (CISA KEV) affects {{ package.name }}", references: ["wazuh4:119970"]}
+    level: high
+    tags: [wazuh4.r119970]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119970"}, condition: worker}
+
+  - metadata: {title: "Actively exploited {{ vulnerability.id }} (CISA KEV, used by ransomware) affects {{ package.name }}", references: ["wazuh4:119971"]}
+    level: high
+    tags: [wazuh4.r119971]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119971"}, condition: worker}
+
+  - metadata: {title: "Actively exploited {{ vulnerability.id }} (CISA KEV) on an INTERNET-FACING server, affects {{ package.name }}", references: ["wazuh4:119972"]}
+    level: critical
+    tags: [wazuh4.r119972]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119972"}, condition: worker}
+
+  # --- health of the SIEM itself. The canary comes every hour: no 119915 for 2 h = the worker or the detection is down
+  - metadata: {title: "SIEM health canary", references: ["wazuh4:119915"]}
+    level: informational
+    tags: [wazuh4.r119915]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119915"}, condition: worker}
+
+  - metadata: {title: "SIEM health check failed: {{ event.reason }}", references: ["wazuh4:119916"]}
+    level: high
+    tags: [wazuh4.r119916]
+    detection: {worker: {event.dataset: proje-worker, event.code: "119916"}, condition: worker}
+
+  - metadata: {title: "auditd silent: {{ event.reason }}", references: ["wazuh4:119917"]}
+    level: high
+    tags: [wazuh4.r119917, attack.t1562.012]
+    mitre: {technique: {id: [T1562], name: [Impair Defenses]}, subtechnique: {id: [T1562.012], name: ["Impair Defenses: Disable or Modify Linux Audit System"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119917"}, condition: worker}
+
+  - metadata: {title: "Agent silent: {{ event.reason }}", references: ["wazuh4:119964"]}
+    level: high
+    tags: [wazuh4.r119964, attack.t1562.001]
+    mitre: {technique: {id: [T1562], name: [Impair Defenses]}, subtechnique: {id: [T1562.001], name: ["Impair Defenses: Disable or Modify Tools"]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119964"}, condition: worker}
