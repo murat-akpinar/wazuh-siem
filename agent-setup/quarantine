@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wazuh active response: move a file flagged as malicious into /var/ossec/quarantine
+"""Wazuh active response (4.x and 5.0 agents): move a file flagged as malicious into /var/ossec/quarantine
 (mode 000), never delete it, so it stays as evidence and a false positive can be put back.
 Triggered by 119940 (project hash list) and 87105 (VirusTotal). Result lines go to
 active-responses.log in the stock ar_log_json format -> rules 119941 (quarantined) /
@@ -31,6 +31,9 @@ def target(alert):
     if vt:
         return vt.get("file"), "sha1", vt.get("sha1")
     sc = alert.get("syscheck", {})
+    if not sc:    # 5.0: the fields of the finding itself
+        f = alert.get("file", {})
+        return f.get("path"), "sha256", f.get("hash", {}).get("sha256")
     return sc.get("path"), "sha256", sc.get("sha256_after")
 
 
@@ -114,9 +117,10 @@ def log(rec):
 
 def main():
     msg = json.loads(sys.stdin.readline())
-    if msg.get("command") != "add":
+    # 4.x sends add and the alert under parameters, 5.0 enable and the finding as the message itself
+    if msg.get("command") not in ("add", "enable"):
         return
-    alert = msg["parameters"]["alert"]
+    alert = msg["parameters"]["alert"] if msg["command"] == "add" else msg
     path, algo, expected = target(alert)
     # handshake as in the Wazuh sample script: execd answers continue/abort
     print(json.dumps({"version": 1, "origin": {"name": "quarantine", "module": "active-response"},
@@ -125,7 +129,7 @@ def main():
         return
     result, reason, dest = quarantine(path, algo, expected)
     log({"quarantine": {"result": result, "reason": reason, "file": path, "to": dest,
-                        algo: expected, "rule": alert.get("rule", {}).get("id")}})
+                        algo: expected, "rule": (alert.get("rule") or alert.get("wazuh", {}).get("rule", {})).get("id")}})
 
 
 def selftest():
@@ -151,6 +155,7 @@ def selftest():
     assert quarantine(f, "sha256", sha, q)[1] == "file already gone"
     assert target({"data": {"virustotal": {"source": {"file": "/a", "sha1": "b"}}}}) == ("/a", "sha1", "b")
     assert target({"syscheck": {"path": "/a", "sha256_after": "c"}}) == ("/a", "sha256", "c")
+    assert target({"file": {"path": "/a", "hash": {"sha256": "d"}}}) == ("/a", "sha256", "d")
     shutil.rmtree(d)
     print("quarantine selftest ok")
 

@@ -84,6 +84,8 @@ services:
       - "127.0.0.1:9201:9200"     # loopback only: tests and content.py run on this host
     volumes:
       - indexer_data:/var/lib/wazuh-indexer
+      - /var/backups/wazuh5/indexer:/var/lib/wazuh-indexer/backup   # path.repo: snapshots, backup.py
+      - ./config/wazuh_indexer/setup:/usr/share/wazuh-indexer/config/wazuh-indexer-setup:ro   # retention policies
       - ./config/root-ca/certs/root-ca.pem:/usr/share/wazuh-indexer/config/certs/root-ca.pem
       - ./config/wazuh_indexer/certs/wazuh.indexer-key.pem:/usr/share/wazuh-indexer/config/certs/indexer-key.pem
       - ./config/wazuh_indexer/certs/wazuh.indexer.pem:/usr/share/wazuh-indexer/config/certs/indexer.pem
@@ -94,6 +96,7 @@ services:
     <<: *lab
     image: wazuh/wazuh-dashboard:5.0.0
     hostname: wazuh.dashboard
+    command: ["--uiSettings.overrides.defaultRoute=/app/dashboards#/view/soc-overview"]   # home screen (dashboards.py)
     mem_limit: 1g
     depends_on:
       wazuh.indexer: { condition: service_healthy }

@@ -1,0 +1,5 @@
+# Settings of the indexer's setup plugin (everything not named here keeps its default). The two policies are
+# read from the .json files next to this one; an edit through the API is lost at the next restart.
+# setup.sh copies this directory to config/wazuh_indexer/setup, owned by root.
+policies.stream-events-policy.custom: true
+policies.stream-findings-policy.custom: true

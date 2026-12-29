@@ -1,0 +1,58 @@
+{
+  "policy": {
+    "policy_id": "stream-events-policy",
+    "description": "Project: events roll over every 2 days or at 1 GB, and are deleted 10 days after that. 4.14 kept 90 days; at the measured 0.5 GB/day that does not fit this disk. worker.py (job retention) also caps the total size.",
+    "last_updated_time": 1798581083705,
+    "schema_version": 1,
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          {
+            "retry": {
+              "count": 3,
+              "backoff": "exponential",
+              "delay": "1m"
+            },
+            "rollover": {
+              "min_index_age": "2d",
+              "min_primary_shard_size": "1gb"
+            }
+          }
+        ],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_rollover_age": "10d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "retry": {
+              "count": 3,
+              "backoff": "exponential",
+              "delay": "1m"
+            },
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": [
+          ".ds-wazuh-events-v5-*",
+          "wazuh-events-v5*"
+        ],
+        "priority": 0
+      }
+    ]
+  }
+}

@@ -31,6 +31,11 @@ Y
 fi
 # readable copy of the public CA certificate for content.py (its directory is root only)
 sudo install -m 644 config/root-ca/certs/root-ca.pem config/root-ca.pem
+# retention policies: read by the indexer at its start, which refuses mounted files that are not root's
+sudo install -d -m 755 config/wazuh_indexer/setup
+sudo install -m 644 indexer-setup/* config/wazuh_indexer/setup/
+sudo install -d -m 700 /var/backups/wazuh5
+sudo install -d -m 700 -o 101 -g 101 /var/backups/wazuh5/indexer   # wazuh-indexer in the image
 if [ -n "${BACKUP:-}" ]; then
   # agents that find only 1515 open would ask for a new identity: no agent ports until the import is done
   printf 'services: {wazuh.manager: {ports: !override ["127.0.0.1:55001:55000"]}}\n' > .no-agents.yml
@@ -45,3 +50,8 @@ docker compose up -d --wait
 python3 content.py blocklist || echo 'no blocklist feeds'
 python3 content.py deploy
 python3 content.py promote-custom
+python3 monitors.py
+python3 respond.py setup
+python3 dashboards.py load
+# nightly backup (backup.py verify tests it); disk-guard.sh stops the stack before the disk is full
+printf '%s\n' "15 2 * * * root python3 -B $PWD/backup.py >>/var/log/wazuh5-backup.log 2>&1" | sudo tee /etc/cron.d/wazuh5-backup >/dev/null

@@ -22,4 +22,6 @@ printf '%s\n' "$token" | sudo sh -c "read -r WAZUH_ENROLLMENT_TOKEN; export WAZU
 sudo apt-mark hold wazuh-agent
 sudo systemctl daemon-reload
 sudo systemctl restart wazuh-agent
+# quarantine script and allowlist (copy the repo's agent-setup/quarantine next to this file)
+if [ -f quarantine ]; then sudo python3 -B respond.py install; else echo 'no quarantine script here: respond.py install not run'; fi
 sudo /var/ossec/bin/wazuh-control status

@@ -1,0 +1,58 @@
+{
+  "policy": {
+    "policy_id": "stream-findings-policy",
+    "description": "Project: findings (the alerts) roll over every 30 days or at 2 GB, and are deleted 90 days after that, like the 90 days of 4.14.",
+    "last_updated_time": 1798581083705,
+    "schema_version": 1,
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          {
+            "retry": {
+              "count": 3,
+              "backoff": "exponential",
+              "delay": "1m"
+            },
+            "rollover": {
+              "min_index_age": "30d",
+              "min_primary_shard_size": "2gb"
+            }
+          }
+        ],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_rollover_age": "90d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "retry": {
+              "count": 3,
+              "backoff": "exponential",
+              "delay": "1m"
+            },
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": [
+          ".ds-wazuh-findings-v5-*",
+          "wazuh-findings-v5*"
+        ],
+        "priority": 0
+      }
+    ]
+  }
+}

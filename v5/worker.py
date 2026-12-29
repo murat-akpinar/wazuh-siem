@@ -28,6 +28,7 @@ LEVELS = {"informational": 3, "low": 5, "medium": 8, "high": 12, "critical": 14}
 MINUTE, HOUR, DAY = 60, 3600, 86400
 LAG = 150             # s; a login or command is judged after this: findings come up to 2 min after their event
 KEEP = 30 * DAY       # history of logins and attackers
+EVENTS_MAX = 6 * 2**30   # bytes of events kept (about 10 days at the 24 MB an hour measured here); the ISM policy goes by age
 FIRST = 25 * HOUR     # how far the first run (or one after a long stop) looks back
 MANAGER = {"id": "000", "name": "wazuh.manager"}
 
@@ -114,7 +115,7 @@ def remember_agent(db, src):
 
 
 # --- output ----------------------------------------------------------------------------------
-def document(db, code, key, reason, agent, at=None, detail=None, ip=None, user=None, fields=None):
+def document(db, code, key, reason, agent, at=None, detail=None, ip=None, user=None, score=None, fields=None):
     row = db.execute("SELECT doc FROM agents WHERE name=?", (agent,)).fetchone()
     doc_id = hashlib.sha1(f"{code}|{key}".encode()).hexdigest()
     doc = {"@timestamp": iso(time.time()), "message": reason,
@@ -129,6 +130,8 @@ def document(db, code, key, reason, agent, at=None, detail=None, ip=None, user=N
         doc["event"]["start"] = iso(at)
     if ip:
         doc["source"] = {"ip": ip}
+    if score is not None:
+        doc["event"]["risk_score"] = score     # a column of the dashboards
     if user:
         doc["user"] = {"name": user}
     return doc_id, doc
@@ -259,7 +262,7 @@ def collect_findings(db):
             code = {"medium": "119901", "high": "119902", "critical": "119903"}[o["severity"]]
             top = "; ".join(r.split(": ", 1)[1] for r in o["top_rules"][:3])
             emit(db, code, f"{o['entity_type']}|{o['entity']}|{a['id']}", f"{o['summary']} | {top}",
-                 (ev["_agent"] or MANAGER)["name"], at=o["first_seen"], detail=o,
+                 (ev["_agent"] or MANAGER)["name"], at=o["first_seen"], detail=o, score=o["score"],
                  ip=o["entity"] if o["entity_type"] == "srcip" else None,
                  user=o["entity"] if o["entity_type"] == "user" else None)
 
@@ -504,6 +507,12 @@ def health(db):
             fail(db, "blocklist", f"feed {f.name} not downloaded since {iso(f.stat().st_mtime)[:16]}", f"{f.name}|{int(now // DAY)}")
     if not api("GET", "/wazuh-states-vulnerabilities/_count")["count"]:
         fail(db, "vulnerabilities", "no CVE of any agent in the indexer: the scan has not run, 119970-119972 are blind", int(now // DAY))
+    free = min(int(n["disk.avail"]) for n in api("GET", "/_cat/allocation?format=json&bytes=mb") if n.get("disk.avail"))
+    if free < 6000:
+        fail(db, "disk", f"{free} MB free; below 3000 disk-guard.sh stops the stack", int(now // DAY))
+    done = [int(s["end_epoch"]) for s in api("GET", "/_cat/snapshots/backup?format=json") if s["status"] == "SUCCESS"]
+    if max(done, default=0) < now - 30 * HOUR:
+        fail(db, "backup", "no successful indexer snapshot (backup.py) in the last 30 hours", int(now // DAY))
 
 
 def canary(db):
@@ -524,6 +533,27 @@ def blocklist(db):
         content.blocklist_refresh()
 
 
+def over_limit(indices, limit):
+    """[(created, size, name, is write index)] -> the oldest closed ones to delete to get below the limit."""
+    total, gone = sum(i[1] for i in indices), []
+    for _, size, name, writing in sorted(indices):
+        if total > limit and not writing:
+            gone.append(name)
+            total -= size
+    return gone
+
+
+def retention(db):
+    """ISM (indexer-setup/stream-events-policy.json) deletes events by age. This is the limit by size, for a day
+    that brings far more of them: a full disk stops the whole SIEM. Findings are never touched."""
+    writing = {s["indices"][-1]["index_name"] for s in api("GET", "/_data_stream/wazuh-events-v5-*")["data_streams"]}
+    found = api("GET", "/_cat/indices/.ds-wazuh-events-v5-*?format=json&bytes=b&expand_wildcards=all&h=index,store.size,creation.date")
+    for name in over_limit([(int(i["creation.date"]), int(i["store.size"] or 0), i["index"], i["index"] in writing)
+                            for i in found], EVENTS_MAX):
+        api("DELETE", f"/{name}")
+        print(f"retention: {name} deleted, events were above {EVENTS_MAX / 2**30:.0f} GB", flush=True)
+
+
 def cleanup(db):
     now = time.time()
     # ponytail: every failed login is a row for 30 days, 100 a minute are about 1 GB; add them up per day if that happens
@@ -537,6 +567,7 @@ JOBS = {   # in this order
     "judge-logins": (MINUTE, judge_logins), "judge-commands": (MINUTE, judge_commands),
     "volume": (5 * MINUTE, volume), "health": (10 * MINUTE, health), "canary": (HOUR, canary),
     "kev": (6 * HOUR, kev_check), "blocklist": (6 * HOUR, blocklist), "cleanup": (DAY, cleanup),
+    "retention": (HOUR, retention),
 }
 
 
@@ -645,7 +676,9 @@ def selftest():
     low = finding(old - 299, None, "medium", "applications", "apache-http", eid=two["_source"]["wazuh"]["event"]["id"],
                   source={"ip": "198.51.100.30"})
     assert findings(one, low, two) == []     # 12 + 12 + 10 = 34
-    assert findings(web(old - 298, "119982", tactics=["Impact"])) == ["119901"]
+    source[FINDINGS] = [web(old - 298, "119982", tactics=["Impact"])]
+    run(db, "findings")
+    assert out[0]["event"]["risk_score"] >= offense.THRESHOLD and took() == ["119901"]
     assert db.execute("SELECT count(*) FROM ev WHERE entity='198.51.100.30'").fetchone()[0] == 3
     # what 4.x never sent to the offense engine
     assert as_alert(finding(now, None, "low")["_source"]) is None
@@ -695,6 +728,10 @@ def selftest():
     quiet = [5] * MIN_SLOTS
     assert [unusual_volume(v, quiet, 10) for v in (14, 15, 30)] == [0, 1, 2]
     assert unusual_volume(500, quiet[1:], 10) == 0 and unusual_volume(500, [400] * 9 + quiet, 10) == 0
+
+    # the oldest closed indices go first, a write index never
+    ds = [(3, 5, "c", True), (1, 5, "a", False), (2, 5, "b", False), (0, 5, "w", True)]
+    assert [over_limit(ds, x) for x in (20, 19, 12, 1)] == [[], ["a"], ["a", "b"], ["a", "b"]]
 
     # a failing job is rolled back, reported on the third time, and does not stop the others
     def broken(db):
