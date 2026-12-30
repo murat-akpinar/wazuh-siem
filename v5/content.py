@@ -401,6 +401,9 @@ def test():
     for p in old:
         got = set().union(*(j.result() for j in jobs[p]))
         want = set(p.with_suffix(".expect").read_text().split())
+        if want & ported - got:   # as below: right after a deploy
+            time.sleep(2)
+            got |= set().union(*(fired(l, integrations, spaces) for l in lines[p]))
         for i in sorted(want):
             (missing if i not in ported else passed if i in got else failed).append(f"tests4/{p.name} -> {i}")
         if got - want:

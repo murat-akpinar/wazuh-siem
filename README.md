@@ -67,7 +67,7 @@ Raw events are not in it. Restoring indices is described at the top of `backup.p
 11 dashboards, `SOC Overview` is the home screen: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Threat Hunting, SIEM Health. They are made by `dashboards.py`; `load` replaces changes made in the UI, `check` runs the query of every panel. Monitors (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical, or high from a project rule), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. No notification channel is set.
 
 ### Known gaps
-- `backup.py restore` has not been run on a live stack, and `setup.sh` was checked with stubbed commands only, not by a fresh install.
+- `backup.py restore` has not been run on a live stack. `setup.sh` was tested by a fresh install without agents (2026-12-30), taking over 4.14 agents with `BACKUP=` was not repeated there.
 - About 1% of the commands arrive in pieces, because the kernel mixes the audit records of two processes line by line and the agent joins only neighbouring lines. A rule that needs program and arguments misses those; the reverse shell rules 119956 and 119963 also match the piece with the arguments.
 - FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".

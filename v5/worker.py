@@ -465,6 +465,8 @@ def volume(db):
 def kev_check(db):
     """Every known exploited CVE per agent, repeated once a week while it is not fixed (4.x: every day)."""
     kev.CACHE, kev.SYSTEM_CA = str(DATA / "kev.json"), os.environ.get("SSL_CERT_FILE")
+    # CISA's own copy on GitHub: cisa.gov answers 403 to some networks (measured 2026-12-30)
+    kev.KEV_URL = "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json"
     catalog = kev.kev_catalog()
     a = aggregate("wazuh-states-vulnerabilities", [{"terms": {"vulnerability.id": sorted(catalog)}}], {"a": {
         "multi_terms": {"size": 10000, "terms": [{"field": "wazuh.agent.name"}, {"field": "vulnerability.id"}]},

@@ -16,5 +16,5 @@ v5/config.yml
 v5/quarantine
 v5/.no-agents.yml
 v5/wazuh-certs-tool.sh
-v5/wazuh-certificates*/
+v5/wazuh-certificates*
 __pycache__/

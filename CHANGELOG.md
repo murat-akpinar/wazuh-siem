@@ -84,6 +84,7 @@
 - Auditd rotates instead of suspending on a full disk (on ubuntu it stopped logging for 3.5 days after the disk filled up on Dec 26)
 - 119914 on 5.0 missed an attacker whose attack and login reached the manager in the same batch (it wanted a second between them)
 - Offense score on 5.0 counts deleted firewall rules and changed audit configuration again, and a "persistence path" finding only when the command writes there
+- First fresh install of 5.0: the worker starts after the rules are loaded, backup.py verify accepts a manager without agents, KEV list from the CISA copy on GitHub (cisa.gov answered 403 on one network), content.py test retries the 4.x samples right after a deploy
 
 ### 📚 Documentation
 

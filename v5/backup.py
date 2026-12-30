@@ -65,8 +65,8 @@ for p in ("queue/db/global.db", "api/configuration/security/rbac.db"):
     assert sqlite3.connect("/var/wazuh-manager/" + p).execute("PRAGMA integrity_check").fetchone()[0] == "ok", p
 agents = {f"{i:03d} {n}" for i, n in db.execute("SELECT id, name FROM agent WHERE id > 0")}
 keys = {" ".join(l.split()[:2]) for l in open("/etc/wazuh-manager/client.keys") if l.split()[1][0] not in "!#"}
-assert keys and keys <= agents, (keys, agents)
-print("manager: databases ok, agents " + ", ".join(sorted(keys)))
+assert keys <= agents and bool(keys) == bool(agents), (keys, agents)   # both empty: no agent enrolled yet
+print("manager: databases ok, agents " + (", ".join(sorted(keys)) or "none"))
 """
 
 

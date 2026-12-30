@@ -52,7 +52,7 @@ fi
 mkdir -p lists worker-data   # before `up`: docker would create them for root
 # the worker runs as the owner of these directories
 [ "$(id -u)" = 1000 ] || grep -qs ^WORKER_UID= .env || echo "WORKER_UID=$(id -u)" >> .env
-docker compose up -d --wait
+docker compose up -d --wait wazuh.indexer wazuh.manager wazuh.dashboard
 # without the feeds only the manual entries match
 python3 content.py blocklist || echo 'no blocklist feeds'
 python3 content.py deploy
@@ -60,6 +60,7 @@ python3 content.py promote-custom
 python3 monitors.py
 python3 respond.py setup
 python3 dashboards.py load
+docker compose up -d --wait   # the worker last: it needs the rules, and its first canary a detector
 # disk-guard.sh stops the stack before the disk is full; nightly backup (backup.py verify tests it)
 sudo install -m 755 disk-guard.sh /usr/local/sbin/wazuh5-disk-guard
 echo '* * * * * root /usr/local/sbin/wazuh5-disk-guard' | sudo tee /etc/cron.d/wazuh5-disk-guard >/dev/null

@@ -67,7 +67,7 @@ Ham olaylar yedekte yoktur. İndeks geri yükleme `backup.py`'nin başında yaz�
 11 pano, ana ekran `SOC Overview`: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Threat Hunting, SIEM Health. `dashboards.py` üretir; `load` arayüzde yapılan değişikliğin üzerine yazar, `check` her panelin sorgusunu çalıştırır. Monitörler (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical ya da proje kuralından high), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. Bildirim kanalı kurulu değil.
 
 ### Bilinen eksikler
-- `backup.py restore` canlı stack'te denenmedi; `setup.sh` sıfırdan kurulumla değil, yalnız taklit komutlarla sınandı.
+- `backup.py restore` canlı stack'te denenmedi; `setup.sh` ajansız bir sıfırdan kurulumla sınandı (2026-12-30), `BACKUP=` ile 4.14 ajanlarını devralma orada tekrarlanmadı.
 - Komutların yaklaşık %1'i parça parça gelir: çekirdek iki sürecin denetim kayıtlarını satır satır karıştırır, ajan yalnız yan yana satırları birleştirir. Program ve argümanı birlikte isteyen kural bunları kaçırır; reverse shell kuralları 119956 ve 119963 argümanlı parçayı da yakalar.
 - Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
 - 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
