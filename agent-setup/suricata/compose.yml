@@ -1,0 +1,36 @@
+# Suricata IDS (it only listens, it blocks nothing) for a docker host with a Wazuh agent: install.sh
+name: suricata
+
+x-image: &image
+  image: jasonish/suricata:8.0.9
+  logging:
+    options: { max-size: 10m, max-file: "2" }
+
+services:
+  suricata:
+    <<: *image
+    container_name: suricata
+    restart: unless-stopped
+    # EXTERNAL_NET: most rules read "from $EXTERNAL_NET", and the default !$HOME_NET is blind to an attacker in our own
+    # LAN. Here and not in wazuh.yaml: an included `vars` replaces the whole section
+    command: [--include, /wazuh.yaml, --set, vars.address-groups.EXTERNAL_NET=any, -i, "${SURICATA_IFACE:?network interface, e.g. ens18}"]
+    network_mode: host
+    mem_limit: 1536m            # about 500 MB, twice that while it reloads the rules
+    oom_score_adj: 800
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW, SYS_NICE, SETUID, SETGID, SETPCAP, CHOWN, DAC_OVERRIDE]
+    depends_on:
+      rules: { condition: service_completed_successfully }
+    volumes:
+      - rules:/var/lib/suricata
+      - ./wazuh.yaml:/wazuh.yaml:ro
+      - ${SURICATA_LOG:-/var/log/suricata}:/var/log/suricata
+
+  # Emerging Threats Open, about 54000 rules; again every night (install.sh)
+  rules:
+    <<: *image
+    entrypoint: [suricata-update, --no-test, --no-reload]
+    volumes: [rules:/var/lib/suricata]
+
+volumes:
+  rules:

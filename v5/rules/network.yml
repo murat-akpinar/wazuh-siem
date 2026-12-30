@@ -1,0 +1,15 @@
+# Suricata (agent-setup/suricata). Its alerts are rated by the nine stock rules, from the category of the
+# signature. Here is what they get wrong; what needs more than one flow is in worker.py (119974-119977).
+title: proje-network
+category: security
+
+rules:
+  # "Output of id command from HTTP server" has the category Potentially Bad Traffic, which the stock rules rate
+  # informational. It is the one alert that says the attack worked. The source address is the attacked server here.
+  - metadata: {title: "Network: an answer shows a successful attack: {{ rule.name }}", references: ["wazuh4:119973"]}
+    level: high
+    tags: [wazuh4.r119973, attack.t1190, attack.t1059]
+    mitre: {technique: {id: [T1190, T1059], name: [Exploit Public-Facing Application, Command and Scripting Interpreter]}}
+    detection:
+      alert: {wazuh.integration.name: suricata, event.kind: alert, rule.name|contains: ATTACK_RESPONSE}
+      condition: alert

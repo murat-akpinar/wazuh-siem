@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 CM = "/_plugins/_content_manager"
 SAP = "/_plugins/_security_analytics"
 AUTHOR = "wazuh-proje"
-STANDARD_ON = ["nginx"]  # standard integrations that ship disabled and that we need
+STANDARD_ON = ["nginx", "suricata"]  # standard integrations that ship disabled and that we need
 INDEXER = os.environ.get("INDEXER_ADDR", "127.0.0.1:9201").split(":")  # inside compose: wazuh.indexer:9200
 # Tactics of the techniques our rules use, named like the standard rules name them (5.0 split "Defense
 # Evasion"). load() adds them to the rules; dashboards and the offense score (worker.py) read them.
@@ -35,9 +35,9 @@ TACTICS = {
     ("TA0005", "Stealth"): "T1027 T1036 T1070 T1078 T1140 T1574",
     ("TA0112", "Defense Impairment"): "T1556 T1562",
     ("TA0006", "Credential Access"): "T1003 T1110 T1552 T1556",
-    ("TA0007", "Discovery"): "T1016 T1033 T1049 T1082 T1083",
+    ("TA0007", "Discovery"): "T1016 T1033 T1046 T1049 T1082 T1083",
     ("TA0008", "Lateral Movement"): "T1021 T1570",
-    ("TA0011", "Command and Control"): "T1090 T1095 T1105 T1572",
+    ("TA0011", "Command and Control"): "T1071 T1090 T1095 T1105 T1571 T1572",
     ("TA0040", "Impact"): "T1485 T1486 T1565",
 }
 

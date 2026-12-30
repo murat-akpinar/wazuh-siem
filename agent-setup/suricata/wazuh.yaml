@@ -1,0 +1,18 @@
+%YAML 1.1
+---
+# On top of the suricata.yaml of the image (compose.yml, --include): what is written to eve.json for Wazuh.
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert:
+            tagged-packets: no
+        - flow
+        - dns:
+            version: 2          # the decoder of Wazuh 5.0 loses the name of a version 3 query
+            requests: yes
+            responses: no
+        - tls:
+            extended: yes       # with the server name (SNI)

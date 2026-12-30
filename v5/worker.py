@@ -198,7 +198,15 @@ def by_web_user(s):
         g(s, "user.effective.id") == "0" and g(s, "user.group.id") in ("33", "48"))   # as rule 119953
 
 
-def as_alert(s):
+def peer(s, own=None):
+    """The address on the other side. Suricata writes who sent the packet as the source: in the answer to an attack,
+    or a connection to a C2 server, that is our own server. 119977 is a scan by our server, there it is meant."""
+    src, dst = g(s, "source.ip"), g(s, "destination.ip")
+    mine = {n for n, _ in (own or {}).get(src, ())}
+    return dst if dst and g(s, "wazuh.agent.name") in mine and code_of(s["wazuh"]["rule"]) != "119977" else src
+
+
+def as_alert(s, own=None):
     """A finding in the shape of a 4.x alert, or None if 4.x would not have sent it to the offense engine
     (level 7+, web from 5)."""
     w, rule = s["wazuh"], s["wazuh"]["rule"]
@@ -215,7 +223,7 @@ def as_alert(s):
         ["kev"] if code in ("119970", "119971", "119972") else []
     # the audit log names the login user on every command: not a sign against that user
     user = None if integration == "auditd" else g(s, "user.name")
-    return {"id": g(w, "event.id"), "agent": w.get("agent", {}), "data": {"srcip": g(s, "source.ip"), "dstuser": user},
+    return {"id": g(w, "event.id"), "agent": w.get("agent", {}), "data": {"srcip": peer(s, own), "dstuser": user},
             "rule": {"id": code or rule["id"], "level": level, "description": rule["title"], "groups": groups,
                      "mitre": {"tactic": g(rule, "mitre.tactic.name", [])}}}
 
@@ -233,11 +241,11 @@ PERSISTS = re.compile(r"(>|\b(tee|cp|mv|install|ln|rsync|touch|truncate|dd|vim?|
 def collect_findings(db):
     """New findings -> act (web attacks, web server user's commands and files, recon) and the offense score."""
     start = cursor(db, "findings", HOUR, HOUR)
-    events = {}
+    events, own = {}, None
     for h in fetch(FINDINGS, [since(start), {"bool": {"should": [
             {"terms": {"wazuh.rule.level": ["low", "medium", "high", "critical"]}},
             {"term": {"wazuh.rule.tags": "wazuh4.r119959"}}]}}],
-            ["@timestamp", "event.start", "source.ip", "user", "process.executable", "process.command_line", "file.path",
+            ["@timestamp", "event.start", "source.ip", "destination.ip", "user", "process.executable", "process.command_line", "file.path",
              "http.response.status_code", "wazuh"]):
         s = h["_source"]
         t = ts(s["@timestamp"])
@@ -245,8 +253,11 @@ def collect_findings(db):
             continue
         agent, code, level = remember_agent(db, s), code_of(s["wazuh"]["rule"]), LEVELS[s["wazuh"]["rule"]["level"]]
         when, eid, ip = ts(g(s, "event.start", s["@timestamp"])), g(s, "wazuh.event.id", h["_id"]), g(s, "source.ip")
+        if g(s, "destination.ip"):
+            own = server_ips() if own is None else own
+            ip = peer(s, own)
         exe, line = g(s, "process.executable", ""), g(s, "process.command_line")
-        if g(s, "wazuh.integration.category") == "applications" and ip and level >= 8:
+        if (g(s, "wazuh.integration.category") == "applications" or g(s, "wazuh.integration.name") == "suricata") and ip and level >= 8:
             new(db, "act", (eid, "attack", t, agent, ip, None, s["wazuh"]["rule"]["title"],
                             g(s, "http.response.status_code"), 1))
         if code in CMD_RULES and by_web_user(s):
@@ -257,7 +268,7 @@ def collect_findings(db):
             new(db, "act", (eid, "recon", when, agent, None, g(s, "user.effective.name", "?"), exe, line, 0))
         # one event can give several findings (each 5.0 rule is on its own), 4.x gave one alert: the highest counts
         # (of two equal ones ours, its title says more)
-        if a := as_alert(s):
+        if a := as_alert(s, own):
             rank = (a["rule"]["level"], bool(code))
             if eid not in events or rank > events[eid][2]:
                 events[eid] = (t, a, rank)
@@ -411,6 +422,59 @@ def judge_commands(db):
     db.executemany("UPDATE act SET done=1 WHERE id=? AND kind=?", [(r[0], r[1]) for r in todo])
 
 
+# --- network ---------------------------------------------------------------------------------
+SCAN_PORTS = 20     # different TCP ports of one server, tried by one address in 10 min
+SHELL_PORTS = [1337, 3333, 4444, 5555, 6666, 6667, 9001, 14444, 31337]   # defaults of msfvenom, nc examples, miners, IRC, Tor
+
+
+def blocklisted():
+    """{address or prefix that ends in ".": list}, what the decoders look up too."""
+    return {k: v for f in content.load() for kv in f["kvdbs"] if content.title(kv).startswith("blocklist-ip-")
+            for k, v in kv["content"].items()}
+
+
+def on_list(ip, listed):
+    """The list an address is on. IPv4 only, as the decoders."""
+    p = ip.split(".")
+    return next((listed[k] for k in (ip, *(".".join(p[:n]) + "." for n in (3, 2, 1))) if k in listed), None)
+
+
+def pairs(filters, fields, aggs=None):
+    """Suricata's TCP flows added up by fields: [(values, bucket)]. Only flows it saw from the start: of one picked up in the
+    middle (its restart) it takes the first packet for the client's, and our server would "scan" its clients."""
+    a = aggregate(EVENTS, [{"term": {"wazuh.integration.name": "suricata"}}, {"term": {"event.code": "flow"}},
+                           {"term": {"network.transport": "tcp"}},
+                           {"terms": {"event.action": ["connection-attempted", "connection-closed"]}}, *filters],
+                  {"a": {"multi_terms": {"size": 10000, "terms": [{"field": f} for f in fields]}} | ({"aggs": aggs} if aggs else {})})
+    return [(b["key"], b) for b in a.get("a", {}).get("buckets", [])]
+
+
+def network(db):
+    """ponytail: TCP only, a UDP scan is left to Suricata's own signatures; one host scanned on 20 ports, not 20 hosts on one."""
+    start, now = cursor(db, "network", 5 * MINUTE, HOUR), time.time()
+    who = ["wazuh.agent.name", "source.ip", "destination.ip"]
+    own = server_ips()
+    mine = lambda agent, ip: agent in {n for n, _ in own.get(ip, ())}
+    out = lambda code, key, reason, agent, src, dst, port=None, **detail: emit(
+        db, code, key, reason, agent, ip=src, detail=detail, fields={
+            "destination": {"ip": dst} | ({"port": port} if port else {}), "related": {"ip": [src, dst], "user": []}})
+    listed = None
+    for (agent, src, dst, port), b in pairs([since(start)], who + ["destination.port"]):
+        port = int(port)
+        if not mine(agent, src) or mine(agent, dst):
+            continue
+        listed = blocklisted() if listed is None else listed
+        text, day = f"{agent} ({src}) -> {dst} port {port}", int(now // DAY)
+        if name := on_list(dst, listed):
+            out("119974", f"{agent}|{dst}|{day}", f"{text}, on {name}", agent, src, dst, port, flows=b["doc_count"])
+        elif port in SHELL_PORTS:
+            out("119975", f"{agent}|{dst}|{port}|{day}", text, agent, src, dst, port, flows=b["doc_count"])
+    for (agent, src, dst), b in pairs([since(now - 10 * MINUTE)], who, {"n": {"cardinality": {"field": "destination.port"}}}):
+        if b["n"]["value"] >= SCAN_PORTS and src != dst:
+            out("119977" if mine(agent, src) else "119976", f"{agent}|{src}|{dst}|{int(now // HOUR)}",
+                f"{src} tried {b['n']['value']} ports of {dst} in 10 minutes", agent, src, dst, ports=b["n"]["value"])
+
+
 # --- volume ----------------------------------------------------------------------------------
 SLOT = 600
 MIN_SLOTS = 2 * DAY // SLOT      # history an agent needs before it is judged
@@ -497,17 +561,22 @@ def health(db):
     now = time.time()
     a = aggregate(EVENTS, [since(now - DAY)], {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}, "aggs": {
         "last": {"max": {"field": "@timestamp"}},
-        "audit": {"filter": {"term": {"wazuh.integration.name": "auditd"}}, "aggs": {"last": {"max": {"field": "@timestamp"}}}}}}},
+        **{n: {"filter": {"term": {"wazuh.integration.name": n}}, "aggs": {"last": {"max": {"field": "@timestamp"}}}}
+           for n in ("auditd", "suricata")}}}},
         [{"term": {"wazuh.integration.name": "proje-worker"}}])
     for b in a.get("a", {}).get("buckets", []):
-        last, audit = b["last"]["value"] / 1000, (b["audit"]["last"]["value"] or 0) / 1000
+        last = b["last"]["value"] / 1000
         if last < now - HOUR:
             # ponytail: an agent removed on purpose gives one of these
             emit(db, "119964", f"{b['key']}|{int(last)}", f"no events from {b['key']} since {iso(last)[:16]} (agent stopped, "
                  "killed or cut off?)", b["key"], at=last)
-        elif audit and audit < now - HOUR:
-            emit(db, "119917", f"{b['key']}|{int(audit)}", f"no auditd events from {b['key']} since {iso(audit)[:16]}, other "
-                 "logs still arrive (auditd stopped, suspended on a full disk, or rules removed?)", b["key"], at=audit)
+            continue
+        for name, key, why in (("auditd", "", "auditd stopped, suspended on a full disk, or rules removed?"),
+                               ("suricata", "suricata|", "container stopped, or the wrong interface?")):
+            quiet = (b[name]["last"]["value"] or 0) / 1000
+            if quiet and quiet < now - HOUR:
+                emit(db, "119917", f"{key}{b['key']}|{int(quiet)}", f"no {name} events from {b['key']} since {iso(quiet)[:16]}, "
+                     f"other logs still arrive ({why})", b["key"], at=quiet)
     ok = db.execute("PRAGMA quick_check").fetchone()[0]
     if ok != "ok":
         fail(db, "worker_db", ok, int(now // DAY))
@@ -574,7 +643,7 @@ def cleanup(db):
 JOBS = {   # in this order
     "logins": (MINUTE, collect_logins), "findings": (MINUTE, collect_findings),
     "judge-logins": (MINUTE, judge_logins), "judge-commands": (MINUTE, judge_commands),
-    "volume": (5 * MINUTE, volume), "health": (10 * MINUTE, health), "canary": (HOUR, canary),
+    "network": (2 * MINUTE, network), "volume": (5 * MINUTE, volume), "health": (10 * MINUTE, health), "canary": (HOUR, canary),
     "kev": (6 * HOUR, kev_check), "blocklist": (6 * HOUR, blocklist), "cleanup": (DAY, cleanup),
     "retention": (HOUR, retention),
 }
@@ -743,6 +812,23 @@ def selftest():
     docs = {o["event"]["code"]: o for o in out}
     assert docs["119966"]["process"]["command_line"] == "id" and docs["119966"]["source"]["ip"] == "192.0.2.50", docs
     assert docs["119968"]["file"]["path"] == "/var/www/s.php" and took() and go("judge-commands") == []
+
+    # the answer to an attack comes from our server: the attacker is the other side; a scan by our server is its own
+    ours = {"10.0.0.5": {("web01", "web01")}}
+    ids = lambda src, dst, code=None: finding(now, code, "high", "security", "suricata", source={"ip": src}, destination={"ip": dst})["_source"]
+    srcip = lambda *a: as_alert(ids(*a), ours)["data"]["srcip"]
+    assert srcip("192.0.2.7", "10.0.0.5") == srcip("10.0.0.5", "192.0.2.7") == "192.0.2.7"
+    assert srcip("10.0.0.5", "192.0.2.7", "119977") == "10.0.0.5"
+    assert [on_list(i, {"192.0.2.": "a", "192.0.3.4": "b"}) for i in ("192.0.2.9", "192.0.3.4", "192.0.3.5", "192.0.20.1", "::1")] == ["a", "b", None, None, None]
+    global aggregate, blocklisted
+    real, server_ips, blocklisted = aggregate, lambda: ours, lambda: {"192.0.2.": "a"}
+    flows = [["web01", "10.0.0.5", "192.0.2.7", 443], ["web01", "10.0.0.5", "192.0.9.9", 4444], ["web01", "10.0.0.5", "192.0.9.9", 443],
+             ["web01", "192.0.9.8", "10.0.0.5", 4444]]
+    tried = [["web01", "192.0.9.8", "10.0.0.5", 20], ["web01", "192.0.9.7", "10.0.0.5", 19], ["web01", "10.0.0.5", "10.0.0.9", 300]]
+    aggregate = lambda index, filters, aggs: {"a": {"buckets": [{"key": k[:3], "n": {"value": k[3]}} for k in tried] if "aggs" in aggs["a"]
+                                                    else [{"key": k, "doc_count": 1} for k in flows]}}
+    assert go("network") == ["119974", "119975", "119976", "119977"] and go("network") == []
+    aggregate = real
 
     quiet = [5] * MIN_SLOTS
     assert [unusual_volume(v, quiet, 10) for v in (14, 15, 30)] == [0, 1, 2]

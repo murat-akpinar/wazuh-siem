@@ -63,14 +63,30 @@ Raw events are not in it. Restoring indices is described at the top of `backup.p
 - `python3 respond.py block <agent> <IP> [minutes]` blocks an address by hand; the agent undoes it when the time is over. Local networks are on an allowlist. No rule blocks an address on its own.
 - Both need a 5.0 agent, and once `sudo python3 -B respond.py install` on it (`upgrade-agent.sh` does that).
 
+### Network (Suricata)
+Suricata listens on a server's interface and writes alerts, connections (source, destination, port, bytes), DNS queries and TLS names; the Wazuh agent of that server sends them. It blocks nothing, and it sees only the traffic of the machine it runs on. Needs Docker and about 600 MB RAM:
+```sh
+sudo bash agent-setup/suricata/install.sh <interface>      # image, rules (ET Open, renewed every night), log rotation, agent
+```
+| ID | Level | What |
+|---|---|---|
+| nine stock rules | by category | Suricata's signatures: exploit, C2, malware, scan, leak |
+| 119973 | high | The answer of a server shows that an attack worked (`ATTACK_RESPONSE`; stock: informational) |
+| 119974 | high | A server of ours connects to an address on the blocklist |
+| 119975 | medium | It connects to a usual port of reverse shells, miners or IRC (4444, 1337, 3333…) |
+| 119976 / 119977 | medium / high | 20 or more TCP ports of one address tried in 10 minutes, from outside / by a server of ours |
+
+They count for the offense of the address on the other side, also when our server is the source of the packet. A server whose Suricata goes silent raises 119917.
+
 ### Dashboards and monitors
-11 dashboards, `SOC Overview` is the home screen: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Threat Hunting, SIEM Health. They are made by `dashboards.py`; `load` replaces changes made in the UI, `check` runs the query of every panel. Monitors (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical, or high from a project rule), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. No notification channel is set.
+12 dashboards, `SOC Overview` is the home screen: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Network, Threat Hunting, SIEM Health. They are made by `dashboards.py`; `load` replaces changes made in the UI, `check` runs the query of every panel. Monitors (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical, or high from a project rule), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. No notification channel is set.
 
 ### Known gaps
 - `backup.py restore` has not been run on a live stack. `setup.sh` was tested by a fresh install without agents (2026-12-30), taking over 4.14 agents with `BACKUP=` was not repeated there.
 - About 1% of the commands arrive in pieces, because the kernel mixes the audit records of two processes line by line and the agent joins only neighbouring lines. A rule that needs program and arguments misses those; the reverse shell rules 119956 and 119963 also match the piece with the arguments.
 - FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".
+- Network: TCP scans only (UDP is left to the signatures), and not one port tried on many hosts. The content of encrypted traffic is not seen. `install.sh` has not been run on a real server yet; its compose file, rule update and rotation were tested in a Docker lab (2026-12-30).
 - Not ported: container image scanning (119990–119993), VirusTotal.
 - Stock rules cannot be edited or switched off one by one. "Sudo command targeting a persistence path" also fires on a long `bash -c` line that only reads `/etc/cron.d`; the offense score ignores those, the finding stays.
 

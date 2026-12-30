@@ -128,7 +128,7 @@ rules:
     tags: [wazuh4.r119916]
     detection: {worker: {event.dataset: proje-worker, event.code: "119916"}, condition: worker}
 
-  - metadata: {title: "auditd silent: {{ event.reason }}", references: ["wazuh4:119917"]}
+  - metadata: {title: "Log source silent: {{ event.reason }}", references: ["wazuh4:119917"]}
     level: high
     tags: [wazuh4.r119917, attack.t1562.012]
     mitre: {technique: {id: [T1562], name: [Impair Defenses]}, subtechnique: {id: [T1562.012], name: ["Impair Defenses: Disable or Modify Linux Audit System"]}}
@@ -139,3 +139,28 @@ rules:
     tags: [wazuh4.r119964, attack.t1562.001]
     mitre: {technique: {id: [T1562], name: [Impair Defenses]}, subtechnique: {id: [T1562.001], name: ["Impair Defenses: Disable or Modify Tools"]}}
     detection: {worker: {event.dataset: proje-worker, event.code: "119964"}, condition: worker}
+
+  # --- network flows of Suricata (agent-setup/suricata)
+  - metadata: {title: "Connection to a blocklisted address: {{ event.reason }}", references: ["wazuh4:119974"]}
+    level: high
+    tags: [wazuh4.r119974, attack.t1071]
+    mitre: {technique: {id: [T1071], name: [Application Layer Protocol]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119974"}, condition: worker}
+
+  - metadata: {title: "Connection to a port of reverse shells, miners or IRC: {{ event.reason }}", references: ["wazuh4:119975"]}
+    level: medium
+    tags: [wazuh4.r119975, attack.t1571]
+    mitre: {technique: {id: [T1571], name: [Non-Standard Port]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119975"}, condition: worker}
+
+  - metadata: {title: "Port scan: {{ event.reason }}", references: ["wazuh4:119976"]}
+    level: medium
+    tags: [wazuh4.r119976, attack.t1046]
+    mitre: {technique: {id: [T1046], name: [Network Service Discovery]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119976"}, condition: worker}
+
+  - metadata: {title: "Port scan by a server of ours: {{ event.reason }}", references: ["wazuh4:119977"]}
+    level: high
+    tags: [wazuh4.r119977, attack.t1046]
+    mitre: {technique: {id: [T1046], name: [Network Service Discovery]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119977"}, condition: worker}

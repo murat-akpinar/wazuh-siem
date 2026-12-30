@@ -58,6 +58,8 @@ WEB = "event.dataset:apache-access"
 ATTACK = f"wazuh.integration.category:applications AND {LOW}"
 COMMAND = "wazuh.integration.name:auditd AND event.action:started"
 FIM = "event.dataset:wazuh.fim"
+IDS = "wazuh.integration.name:suricata"     # findings: its alerts; events: also flow, dns, tls (event.code)
+DST, PORT = "destination.ip", "destination.port"
 
 
 # --- objects -------------------------------------------------------------------------------
@@ -190,7 +192,7 @@ def build():
     # links on top open the board of that area
     boards = [("SOC Triage", "triage-overview"), ("Threat Hunting", "hunt-overview"), ("FIM", "fim-overview"),
               ("Vulnerabilities", "vuln-overview"), ("Authentication", "auth-overview"), ("Web", "web-overview"),
-              ("Commands", "cmd-overview"), ("MITRE ATT&CK", "mitre-overview"), ("SCA", "sca-overview"),
+              ("Network", "net-overview"), ("Commands", "cmd-overview"), ("MITRE ATT&CK", "mitre-overview"), ("SCA", "sca-overview"),
               ("SIEM Health", "health-overview")]
     nav = markdown("soc-nav", "SOC Details", "**Details:** " + " · ".join(f"[{t}](#/view/{i})" for t, i in boards))
     tiles = [metric("soc-n-offenses", "SOC Offenses (count)", "Offenses", OFFENSE),
@@ -221,14 +223,14 @@ def build():
 
     # SOC Triage: what happened, who and where, on one board. Click an IP or a server in a table to filter all of
     # it; the last panel then lists everything that one did
-    everything = [AGENT, IP, USER, LEVEL, TITLE, "url.original", LINE, "file.path"]
+    everything = [AGENT, IP, DST, USER, LEVEL, TITLE, "url.original", LINE, "file.path"]
     out["triage"] = dashboard("triage-overview", "SOC Triage", [
         [(metric("tri-n-offenses", "Triage Offenses", "Offenses", OFFENSE), 12),
          (metric("tri-n-critical", "Triage Critical", "Critical alerts", f"{TOP} AND NOT {OFFENSE}"), 12),
          (metric("tri-n-kev", "Triage KEV", "KEV CVE alerts", KEV), 12),
          (metric("tri-n-health", "Triage SIEM health", "SIEM health failures", HEALTH), 12)],
         [(search("tri-offenses", "Triage 1. Offenses (cases)", OFFENSE, [LEVEL, "event.risk_score", AGENT, IP, USER, "event.reason"]), 48)],
-        [(search("tri-what", "Triage 2. What happened (critical: who, from where, what)", f"{TOP} AND NOT {OFFENSE}", [AGENT, IP, USER, LEVEL, TITLE]), 48)],
+        [(search("tri-what", "Triage 2. What happened (critical: who, from where, what)", f"{TOP} AND NOT {OFFENSE}", [AGENT, IP, DST, USER, LEVEL, TITLE]), 48)],
         [(table("tri-by-ip", "Triage 3a. Source IPs (click to filter)", [(IP, 15, "Source IP"), (TITLE, 5, "Finding")], LOW), 24),
          (table("tri-by-agent", "Triage 3b. Servers (click to filter)", [(AGENT, 15, "Server"), (TITLE, 5, "Finding")], MEDIUM), 24)],
         [(search("tri-everything", "Triage 4. Everything (filter by an IP or server first)", "", everything), 48)]], refresh=True)
@@ -291,6 +293,29 @@ def build():
         [(table("web-attackers", "Web Attacking IPs", [(IP, 20, "Source IP"), (TITLE, 5, "Finding")], ATTACK), 24),
          (table("web-attacked-urls", "Web Attacked URLs", [("url.original", 20, "URL"), (IP, 5, "Source IP")], ATTACK), 24)],
         [(search("web-attack-events", "Web Attack events", ATTACK, [AGENT, IP, "http.request.method", "url.original", status, TITLE]), 48)]])
+
+    # Network (Suricata): who talks to whom on which port, and what the IDS says. Only servers that run it
+    # (agent-setup/suricata), only their own traffic
+    flow, S = f"{IDS} AND event.code:flow", (IP, 20, "Source IP")
+    traffic = {"id": "1", "enabled": True, "type": "sum", "schema": "metric", "params": {"field": "network.bytes", "customLabel": "Bytes"}}
+    ports, ours = rid(119976, 119977), f"({IDS} AND {MEDIUM}) OR {rid(119973, 119974, 119975, 119976, 119977)}"
+    out["network"] = dashboard("net-overview", "Network", [
+        [(metric("net-n-ids", "Network IDS (count)", "IDS alerts (medium and above)", f"{IDS} AND {MEDIUM}"), 12),
+         (metric("net-n-answer", "Network Answered (count)", "Attack answered (119973)", rid(119973)), 12),
+         (metric("net-n-out", "Network Outbound (count)", "Suspicious outbound (119974-75)", rid(119974, 119975)), 12),
+         (metric("net-n-scan", "Network Scans (count)", "Port scans (119976-77)", ports), 12)],
+        [(table("net-pairs", "Network Source, destination, port (click to filter)", [S, (DST, 10, "Destination IP"), (PORT, 10, "Port")], flow, EVENTS), 28),
+         (table("net-ports", "Network Ports by source count", [(PORT, 20, "Port")], flow, EVENTS,
+                metric={"id": "1", "enabled": True, "type": "cardinality", "schema": "metric", "params": {"field": IP, "customLabel": "Sources"}}), 20)],
+        [(bars("net-time", "Network Connections over time (by destination port)", flow, EVENTS, PORT), 48)],
+        [(table("net-bytes", "Network Top talkers by bytes", [S, (DST, 5, "Destination IP")], flow, EVENTS, metric=traffic), 24),
+         (table("net-dns", "Network Names asked for (DNS)", [("dns.question.name", 30, "Name"), (IP, 3, "Source IP")], IDS, EVENTS), 12),
+         (table("net-tls", "Network Names connected to (TLS)", [("tls.client.server_name", 30, "Name"), (IP, 3, "Source IP")], IDS, EVENTS), 12)],
+        [(table("net-signatures", "Network IDS signatures (all levels)", [("rule.name", 30, "Signature"), (IP, 3, "Source IP"), (DST, 3, "Destination IP")],
+                f"{IDS} AND event.code:alert", EVENTS), 48)],
+        [(search("net-alerts", "Network Alerts", ours, [LEVEL, AGENT, IP, DST, PORT, TITLE]), 48)],
+        [(search("net-flows", "Network Connections", flow, [AGENT, IP, "source.port", DST, PORT, "network.transport", "network.protocol",
+                                                            "network.bytes", "event.action"], EVENTS), 48)]])
 
     # Threat Hunting: starting points for a hunt; click a value to filter the board
     distinct = {"id": "1", "enabled": True, "type": "cardinality", "schema": "metric", "params": {"field": "wazuh.rule.id", "customLabel": "Rules"}}
