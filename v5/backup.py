@@ -17,8 +17,10 @@ again on this same disk, and the worker keeps the 30-day history it needs in wor
 Everything lost: unpack config-*.tgz to ~/wazuh5, `setup.sh`, `backup.py restore <stamp>`, stop the worker, then
 restore indices, e.g. the findings of one category and the dashboards:
   DELETE /_data_stream/wazuh-findings-v5-security      (the new, empty one)
-  POST /_snapshot/backup/<stamp>/_restore {"indices": "wazuh-findings-v5-security", "include_global_state": false}
-Copy $BACKUP_DIR to another machine: this one shares its disk with what it backs up.
+  POST /_snapshot/backup/<stamp>/_restore {"indices": "wazuh-findings-v5-security*,.ds-wazuh-findings-v5-security-*", "include_global_state": false}
+Both names: the security plugin only knows the .ds- index (404/403 without it), and without the stream's own name the
+index comes back outside its data stream. The retention policy attaches itself within minutes.
+Copy $BACKUP_DIR to another machine (scripts/backup-pull.sh): this one shares its disk with what it backs up.
 """
 import os, re, shutil, sqlite3, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
@@ -57,9 +59,12 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as tar:
             tar.addfile(m, open(f.name, "rb"))
 """
 UNPACK = r"""
-import sqlite3, sys, tarfile
+import os, sqlite3, sys, tarfile
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as tar:
-    tar.extractall("/", filter="tar", numeric_owner=True)
+    # our own archive. Not filter="tar": it drops group write, and the manager refuses to start with /etc/wazuh-manager 0750
+    tar.extractall("/", filter="fully_trusted", numeric_owner=True)
+    bad = [m.name for m in tar.getmembers() if not m.issym() and os.stat("/" + m.name).st_mode & 0o7777 != m.mode]
+    assert not bad, bad
 db = sqlite3.connect("/var/wazuh-manager/queue/db/global.db")
 for p in ("queue/db/global.db", "api/configuration/security/rbac.db"):
     assert sqlite3.connect("/var/wazuh-manager/" + p).execute("PRAGMA integrity_check").fetchone()[0] == "ok", p

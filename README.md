@@ -56,7 +56,7 @@ sudo python3 -B backup.py                    # manager, configuration, indexer s
 sudo python3 -B backup.py verify             # opens the newest one in throw-away places and counts what came back
 sudo python3 -B backup.py restore <stamp>    # puts the manager back
 ```
-Raw events are not in it. Restoring indices is described at the top of `backup.py`. The backup lies on the same disk: copy it to another machine.
+Raw events are not in it. Restoring indices is described at the top of `backup.py`. The backup lies on the same disk: copy it to another machine every night with `scripts/backup-pull.sh` (setup at its top).
 
 ### Quarantine and IP block
 - 119940 (hash on the project list in `rules/ioc.yml`) moves the file to `/var/ossec/quarantine` on its own, two to three minutes after it was written. Nothing is deleted. Result: 119941 or 119942.
@@ -105,7 +105,7 @@ They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`
 12 dashboards, `SOC Overview` is the home screen: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Network, Threat Hunting, SIEM Health. They are made by `dashboards.py`; `load` replaces changes made in the UI, `check` runs the query of every panel. Monitors (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical, or high from a project rule), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. No notification channel is set.
 
 ### Known gaps
-- `backup.py restore` has not been run on a live stack. `setup.sh` was tested by a fresh install without agents (2026-12-30), taking over 4.14 agents with `BACKUP=` was not repeated there.
+- `backup.py restore` and the restore of a findings stream were tested on a local stack with one agent (2026-12-30), not on a new machine. `setup.sh` was tested by a fresh install without agents (2026-12-30), taking over 4.14 agents with `BACKUP=` was not repeated there.
 - About 1% of the commands arrive in pieces, because the kernel mixes the audit records of two processes line by line and the agent joins only neighbouring lines. A rule that needs program and arguments misses those; the reverse shell rules 119956 and 119963 also match the piece with the arguments.
 - FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".

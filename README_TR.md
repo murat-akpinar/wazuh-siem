@@ -56,7 +56,7 @@ sudo python3 -B backup.py                    # manager, ayarlar, indexer snapsho
 sudo python3 -B backup.py verify             # en yenisini geçici yere açar, geri geleni sayar
 sudo python3 -B backup.py restore <damga>    # manager'ı geri koyar
 ```
-Ham olaylar yedekte yoktur. İndeks geri yükleme `backup.py`'nin başında yazılı. Yedek aynı diskte: başka makineye kopyala.
+Ham olaylar yedekte yoktur. İndeks geri yükleme `backup.py`'nin başında yazılı. Yedek aynı diskte: `scripts/backup-pull.sh` ile her gece başka makineye kopyala (kurulumu dosyanın başında).
 
 ### Karantina ve IP engeli
 - 119940 (`rules/ioc.yml`'deki proje listesinde olan hash) dosyayı yazıldıktan 2-3 dakika sonra kendiliğinden `/var/ossec/quarantine`'e taşır. Hiçbir şey silinmez. Sonuç: 119941 ya da 119942.
@@ -105,7 +105,7 @@ Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür
 12 pano, ana ekran `SOC Overview`: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Network, Threat Hunting, SIEM Health. `dashboards.py` üretir; `load` arayüzde yapılan değişikliğin üzerine yazar, `check` her panelin sorgusunu çalıştırır. Monitörler (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical ya da proje kuralından high), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. Bildirim kanalı kurulu değil.
 
 ### Bilinen eksikler
-- `backup.py restore` canlı stack'te denenmedi; `setup.sh` ajansız bir sıfırdan kurulumla sınandı (2026-12-30), `BACKUP=` ile 4.14 ajanlarını devralma orada tekrarlanmadı.
+- `backup.py restore` ve bulgu akışının geri yüklenmesi tek ajanlı yerel stack'te denendi (2026-12-30), yeni bir makinede denenmedi; `setup.sh` ajansız bir sıfırdan kurulumla sınandı (2026-12-30), `BACKUP=` ile 4.14 ajanlarını devralma orada tekrarlanmadı.
 - Komutların yaklaşık %1'i parça parça gelir: çekirdek iki sürecin denetim kayıtlarını satır satır karıştırır, ajan yalnız yan yana satırları birleştirir. Program ve argümanı birlikte isteyen kural bunları kaçırır; reverse shell kuralları 119956 ve 119963 argümanlı parçayı da yakalar.
 - Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
 - 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
