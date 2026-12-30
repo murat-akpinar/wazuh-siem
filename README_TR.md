@@ -31,7 +31,15 @@ HOST_IP=<ajanların bağlanacağı adres> bash setup.sh
 ```
 Sertifika ve parolaları üretir, stack'i başlatır, kuralları, monitörleri, müdahale kanallarını ve panoları yükler, cron'ları kurar (yedek 02:15 UTC, disk bekçisi) ve ilk yedeği alır. 4.14 manager'ının ajanlarını devralmak için `BACKUP=/var/backups/wazuh/manager-<tarih>.tgz` ekle. Panel: `https://<sunucu>`, kullanıcı `admin`, parola `config/credentials/indexer.env` içinde (yalnız root ve sahibi okur, git'e girmez).
 
-Ajanlar: 4.14 ajanları 1514 üzerinden çalışmaya devam eder. `HOST_IP=... bash upgrade-agent.sh` sunucunun kendi Debian/Ubuntu ajanını 5.0'a yükseltir; 4.14'e dönüş yoktur. Komut izleme için `agent-setup/linux-audit.rules` gerekir, [aşağıdaki](#kurulum-414) gibi.
+Parolalar: panelinkini `sudo grep ADMIN config/credentials/indexer.env` ile oku (`=` işaretinden sonrası). Çalışan stack'te bu dosyayı düzenlemek hiçbir şeyi değiştirmez; parolayı imajın aracıyla değiştir, yenisini bir kez ekrana yazar ve dosyaya işleyen `sed` satırını verir:
+```sh
+docker compose exec wazuh.indexer /password-tool.sh --user admin     # kendi parolan: printf '%s\n' '<parola>' | docker compose exec -T wazuh.indexer /password-tool.sh --user admin --stdin
+# ekrana yazılan sed satırını çalıştır, sonra:
+docker compose restart wazuh.worker                                  # o zamana kadar eski dosyayı görür: her işi 401 ile düşer
+```
+`content.py`, `backup.py`, `monitors.py`, `dashboards.py`, `~/q5` ve `~/d5` dosyayı her çalıştığında okur, bir şey gerekmez. Kural: 12-64 karakter, küçük ve büyük harf, rakam ve `. , _ + : @ % ^ = ~ -` işaretlerinden biri. Yerel stack'te ölçüldü (2026-12-30): sonrasında kural testi, panel girişi ve worker sorunsuz. Öbür hesaplar (`kibanaserver`, `wazuh-manager`, `wazuh.manager`'daki API hesapları) aynı yoldan gider ve daha çok komut yazdırır; burada denenmedi.
+
+Ajanlar: 4.14 ajanları 1514 üzerinden çalışmaya devam eder. `HOST_IP=... bash upgrade-agent.sh` sunucunun kendi Debian/Ubuntu ajanını 5.0'a yükseltir, `AGENT=root@<makine>` ile başka makineninkini ssh üzerinden (root ya da parolasız sudo); 4.14'e dönüş yoktur. auditd'siz konteynerlerde denendi (2026-12-30): ID, ad, gruplar ve yerel `ossec.conf` kalır, yaklaşık 2 dakikalık log satırı kaybolur, karantina çalışır; IP engeli orada `iptables` ve onu kullanma yetkisi ister, `respond.py block` yükseltmeden sonra 10 dakikaya kadar ajanı reddeder (okuduğu sürüm o kadar eski). Denenmedi: gerçek LXC, systemd, ssh adımı. Komut izleme için `agent-setup/linux-audit.rules` gerekir, [aşağıdaki](#kurulum-414) gibi.
 
 | Port | Kim |
 |---|---|

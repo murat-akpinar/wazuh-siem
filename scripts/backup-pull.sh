@@ -21,5 +21,7 @@ rsync -a --exclude="*.part" -e "ssh -i $KEY -o BatchMode=yes" $ld "$SRC:" "$D/$d
 touch "$D/$d.part"   # rsync gave it the date of the source: with a stale source the cleanup below deleted every copy
 mv "$D/$d.part" "$D/$d"
 ln -sfn "$d" "$D/latest"
+# a source that exists but is empty (rebuilt host) must not age the good copies out
+ls "$D/$d"/manager-*.tgz >/dev/null 2>&1 || { echo "backup-pull: no manager-*.tgz in $D/$d, old copies kept" >&2; exit 1; }
 find "$D" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} +
 echo "backup-pull: $D/$d ($(du -sh "$D/$d" | cut -f1), all copies $(du -sh "$D" | cut -f1))"

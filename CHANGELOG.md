@@ -58,6 +58,7 @@
 - Noise filter on 5.0 (docker's own firewall rules, the agent's audit watches, two units that fail every 5 s, k3s termination logs, the proc mount of LXC) with drop/keep tests, 119959 no longer counts the agent's port check when its audit record is in pieces, 119956/119963 also match a record in pieces, tests/e2e.py checks the live chain from log line to dashboard, setup.sh installs everything a new host needs
 - Network IDS on 5.0: Suricata (agent-setup/suricata), stock integration switched on, 119973 (an answer shows a successful attack), 119974/119975 (outbound to a blocklisted address or a reverse shell port), 119976/119977 (port scan from outside or by our server), offense counts for the address on the other side, silent Suricata in 119917, Network dashboard, destination IP in SOC Triage
 - Container image CVEs on 5.0: decoder for the lines of agent-setup/trivy-scan (KEV list now from CISA's GitHub copy, cisa.gov answers 403 to some networks), 119991-119993 in v5/rules/image.yml, kept out of the offense score and the critical monitor, 119993 in the KEV monitor and panels
+- upgrade-agent.sh AGENT=user@host upgrades the 4.14 agent of another machine over ssh; respond.py install runs on a machine that has only respond.py and quarantine (it needed content.py and PyYAML). Rehearsed on containers without auditd: ID, name, groups and ossec.conf kept, quarantine works, an IP block needs iptables
 
 ### 🐛 Bug Fixes
 
@@ -90,6 +91,7 @@
 - backup.py restore on 5.0 left the manager stopped: unpacking dropped group write and the manager refuses /etc/wazuh-manager with mode 0750; verify now compares the modes too. The documented restore of a findings stream answered 404, corrected
 - Recovery of 5.0 on a new machine, found by a rehearsal: setup.sh RESTORE=<stamp> puts the agent keys back before the agent ports open (a 5.0 agent that met the empty manager threw away its re-enrollment secret and stayed out until restarted), the worker no longer fails on a worker-data/ owned by root, snapshots copied back from another machine get their owner again, and the documented unpacking keeps the numeric group of the certificates
 - backup-pull.sh deleted every off-host copy, the new one included, once the backups on the manager were older than 14 days (the copy took the date of the source); half-written .part files are left out
+- Before the first rollout on the real server, from a review: containers get 60 s to stop (a host reboot gave 10 s), Suricata's nightly rule reload moved to 04:40 (it doubled memory while trivy-scan ran) and its install waits 180 s without a false failure, backup-pull.sh keeps the old copies when the new one holds no manager backup, the nightly image scan no longer counts as an unusual volume of alerts (119920/119921)
 
 ### 📚 Documentation
 
@@ -98,6 +100,7 @@
 - Backup-pull example points at the current manager (192.168.1.130)
 - Net-tools is an agent prerequisite: the stock listening-port check (rule 533, new port = bind shell / backdoor) and rootcheck's port check run netstat, missing on all three agents, so 533 had never fired; installed on the lab agents, 533 verified with a new listener
 - Wazuh 5.0 in both READMEs (install, update, backup, quarantine, dashboards, known gaps)
+- README: reading and changing the dashboard password on 5.0 (password-tool.sh, then the worker has to restart)
 
 ### 🚜 Refactor
 

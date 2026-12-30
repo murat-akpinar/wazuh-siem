@@ -17,7 +17,10 @@ import ipaddress, os, re, shutil, subprocess, sys, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from content import HERE, api
+try:
+    from content import HERE, api
+except ImportError:     # on an agent of another machine: only this file and quarantine are there, for install
+    HERE = Path(__file__).resolve().parent
 
 # LAN with manager, dashboard, agents; docker networks (the stack itself); pods and services of k3s; loopback
 ALLOW = ["192.168.1.0/24", "172.16.0.0/12", "10.42.0.0/16", "10.43.0.0/16", "127.0.0.0/8", "::1/128", "fe80::/10"]

@@ -508,7 +508,7 @@ def volume(db):
         a = aggregate(index, [span, *filters], {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}, "aggs": {
             "t": {"date_histogram": {"field": "@timestamp", "fixed_interval": f"{SLOT}s", "min_doc_count": 1},
                   "aggs": {"n": {"cardinality": {"field": field}}} if field else {}}}}},
-            [{"term": {"wazuh.integration.name": "proje-worker"}}])
+            [{"terms": {"wazuh.integration.name": ["proje-worker", "proje-image"]}}])   # the nightly image scan is no burst of alerts
         for b in a.get("a", {}).get("buckets", []):
             for t in b["t"]["buckets"]:
                 new(db, "volume", (metric, b["key"], int(t["key"] // 1000 // SLOT), t["n"]["value"] if field else t["doc_count"]))

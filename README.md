@@ -31,7 +31,15 @@ HOST_IP=<address the agents dial> bash setup.sh
 ```
 It makes certificates and passwords, starts the stack, loads rules, monitors, response channels and dashboards, installs the cron jobs (backup 02:15 UTC, disk guard) and makes a first backup. To take over the agents of a 4.14 manager add `BACKUP=/var/backups/wazuh/manager-<date>.tgz`. Dashboard: `https://<server>`, user `admin`, password in `config/credentials/indexer.env` (root and owner only, not in git).
 
-Agents: 4.14 agents keep working through 1514. `HOST_IP=... bash upgrade-agent.sh` upgrades the Debian/Ubuntu agent of the server itself to 5.0; there is no way back to 4.14. Command monitoring needs `agent-setup/linux-audit.rules` as [below](#setup-414).
+Passwords: read the dashboard's with `sudo grep ADMIN config/credentials/indexer.env` (the text after `=`). Editing that file changes nothing on a started stack; change the password with the image's tool, which prints the new one once and the `sed` line that writes it into the file:
+```sh
+docker compose exec wazuh.indexer /password-tool.sh --user admin     # own password: printf '%s\n' '<password>' | docker compose exec -T wazuh.indexer /password-tool.sh --user admin --stdin
+# run the printed sed line, then:
+docker compose restart wazuh.worker                                  # it keeps the old file until then: every job fails with 401
+```
+`content.py`, `backup.py`, `monitors.py`, `dashboards.py`, `~/q5` and `~/d5` read the file at each run and need nothing. Rules: 12 to 64 characters with a lowercase and an uppercase letter, a digit and one of `. , _ + : @ % ^ = ~ -`. Measured on the local stack (2026-12-30): rule test, dashboard login and worker fine afterwards. The other accounts (`kibanaserver`, `wazuh-manager`, and the API's on `wazuh.manager`) go the same way and print more commands; not tried here.
+
+Agents: 4.14 agents keep working through 1514. `HOST_IP=... bash upgrade-agent.sh` upgrades the Debian/Ubuntu agent of the server itself to 5.0, with `AGENT=root@<host>` the one of another machine over ssh (root or passwordless sudo); there is no way back to 4.14. Tried on containers without auditd (2026-12-30): ID, name, groups and the local `ossec.conf` are kept, about 2 minutes of log lines are lost, quarantine works; an IP block needs `iptables` there and the right to use it, and `respond.py block` refuses the agent for up to 10 minutes after the upgrade (the version it reads is that old). Not tried: a real LXC, systemd, the ssh hop. Command monitoring needs `agent-setup/linux-audit.rules` as [below](#setup-414).
 
 | Port | Who |
 |---|---|

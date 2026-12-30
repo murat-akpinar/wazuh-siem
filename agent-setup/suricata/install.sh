@@ -11,9 +11,9 @@ install -d /opt/suricata
 install -m 644 compose.yml wazuh.yaml /opt/suricata/
 echo "SURICATA_IFACE=$iface" > /opt/suricata/.env
 docker compose -f /opt/suricata/compose.yml up -d --force-recreate
-# every night: new rules, and eve.json rotated (3 days kept)
+# every night: new rules, and eve.json rotated (3 days kept). Not at 03:30: the reload doubles Suricata's memory while trivy-scan runs
 cat > /etc/cron.d/suricata <<'C'
-40 3 * * * root cd /opt/suricata && docker compose run --rm rules >/dev/null 2>&1; docker exec suricata suricatasc -c reload-rules >/dev/null; docker exec suricata logrotate -f /etc/logrotate.d/suricata
+40 4 * * * root cd /opt/suricata && docker compose run --rm rules >/dev/null 2>&1; docker exec suricata suricatasc -c reload-rules >/dev/null; docker exec suricata logrotate -f /etc/logrotate.d/suricata
 C
 if ! grep -q /var/log/suricata/eve.json $conf; then
   cp -p $conf $conf.bak-suricata
@@ -21,8 +21,9 @@ if ! grep -q /var/log/suricata/eve.json $conf; then
   printf '\n<ossec_config>\n  <localfile>\n    <log_format>json</log_format>\n    <location>/var/log/suricata/eve.json</location>\n  </localfile>\n</ossec_config>\n' >> $conf
   systemctl restart wazuh-agent
 fi
-for _ in $(seq 60); do
-  docker logs suricata 2>&1 | grep -q 'Engine started' && { echo "Suricata listens on $iface"; exit 0; }
+# no grep -q: it closes the pipe early and pipefail turns the hit into a miss
+for _ in $(seq 180); do
+  docker logs suricata 2>&1 | grep 'Engine started' >/dev/null && { echo "Suricata listens on $iface"; exit 0; }
   sleep 1
 done
 docker logs --tail 20 suricata; exit 1
