@@ -9,7 +9,7 @@
 Automatic is only what 4.14 did: 119940 (hash on the project list) -> the file is moved to /var/ossec/quarantine, never
 deleted, never put back by a timer. 4.14 blocked no address, so nothing does here: the channel "block-ip" has no monitor.
 To make a rule block, give it an Active Response monitor with that channel (Alerting > Monitors).
-Only agents from 5.0 on: the manager does not send responses to 4.14 agents (vaultscan, repo).
+Only agents from 5.0 on: the manager does not send responses to 4.14 agents.
 The manager gets no result back (responses are fire-and-forget, and nothing decodes block-ip's lines): whether a block
 was applied is only in the agent's active-responses.log.
 Allowlist: checked here and, for every response with a source.ip, by the agent (ossec.conf). The agent adds its manager's
