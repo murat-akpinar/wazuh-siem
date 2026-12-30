@@ -396,7 +396,8 @@ def load():
         # a field that no document has had yet is unknown to the index, and its panel would show an error
         for name in sorted(need.get(p, set()) - {f["name"] for f in fields}):
             print(f"{o['attributes']['title']}: {name} has no data yet")
-            fields.append({"name": name, "type": "string", "esTypes": ["keyword"], "searchable": True, "aggregatable": True, "readFromDocValues": True})
+            typ, es = ("number", "long") if name.endswith(".bytes") else ("string", "keyword")    # a sum refuses a string
+            fields.append({"name": name, "type": typ, "esTypes": [es], "searchable": True, "aggregatable": True, "readFromDocValues": True})
         o["attributes"] |= {"fields": json.dumps([{"count": 0, "scripted": False} | f for f in fields])}
         if p in (FINDINGS, SHORT):
             o["attributes"]["fieldFormatMap"] = json.dumps({LEVEL: level} | (
