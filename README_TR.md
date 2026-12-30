@@ -78,6 +78,29 @@ sudo bash agent-setup/suricata/install.sh <arayüz>      # imaj, kurallar (ET Op
 
 Paketin kaynağı bizim sunucumuz olsa da puan karşı taraftaki adresin offense'ine yazılır. Suricata'sı susan sunucu 119917 üretir.
 
+### Container imajları (Trivy)
+`agent-setup/trivy-scan` her gece çalışan container'ların imajlarını tarar, HIGH/CRITICAL CVE başına bir satır yazar ve CISA KEV ile kendisi karşılaştırır; o sunucunun Wazuh ajanı gönderir. Her Docker host'unda ([Trivy](https://trivy.dev/latest/getting-started/installation/) gerekir):
+```sh
+sudo install -m 755 agent-setup/trivy-scan /usr/local/sbin/
+echo '30 3 * * * root /usr/local/sbin/trivy-scan' | sudo tee /etc/cron.d/trivy-scan
+```
+Sonra `/var/ossec/etc/ossec.conf`'a şunu ekle ve ajanı yeniden başlat (4.14'ten devralınan paylaşılan `linux` grubunda aynı blok var; 5.0 ajanının onu oradan okuduğu denenmedi):
+```xml
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/trivy/findings.json</location>
+    <only-future-events>no</only-future-events>
+  </localfile>
+</ossec_config>
+```
+| ID | Seviye | Ne |
+|---|---|---|
+| 119991 / 119992 | high / low | Container imajında kritik / yüksek CVE |
+| 119993 | high | CVE CISA KEV'de (üsttekilerin yerine çıkar) |
+
+Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür; 119991, 4.14'teki gibi `wazuh-critical-alerts`'i tetiklemez. Düzelten sürüm `event.reason`'da, "fidye yazılımı kullanıyor" bilgisi `vulnerability.category`'de. İmaj yenilenene kadar her bulgu her gün yeniden gelir.
+
 ### Panolar ve monitörler
 12 pano, ana ekran `SOC Overview`: SOC Overview, SOC Triage, MITRE ATT&CK, Authentication, Commands, FIM, SCA, Vulnerabilities, Web traffic, Network, Threat Hunting, SIEM Health. `dashboards.py` üretir; `load` arayüzde yapılan değişikliğin üzerine yazar, `check` her panelin sorgusunu çalıştırır. Monitörler (Alerting): `wazuh-offenses`, `wazuh-critical-alerts` (critical ya da proje kuralından high), `wazuh-kev`, `wazuh-anomalies`, `wazuh-worker-silent`, `wazuh-quarantine`. Bildirim kanalı kurulu değil.
 
@@ -87,7 +110,8 @@ Paketin kaynağı bizim sunucumuz olsa da puan karşı taraftaki adresin offense
 - Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
 - 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
 - Ağ: yalnız TCP taraması (UDP imzalara kalır), çok makinede tek port denemesi sayılmaz. Şifreli trafiğin içeriği görülmez. `install.sh` henüz gerçek sunucuda çalıştırılmadı; compose dosyası, kural güncellemesi ve döndürme Docker lab'ında denendi (2026-12-30).
-- Taşınmadı: container imaj taraması (119990–119993), VirusTotal.
+- Container imajları: `trivy-scan` KEV listesini (CISA'nın GitHub kopyası) indiremezse bunu stderr'e yazar ve hiçbir şeyi işaretlemez: o gün 119993 çıkmaz, CVE 119991 ya da 119992 olarak gelir. 4.14 `Vulnerabilities` panosunun dört imaj paneli taşınmadı. 5.0'dan henüz gerçek bir tarama geçmedi, yalnız örnek satırlar (2026-12-30).
+- Taşınmadı: VirusTotal.
 - Stok kurallar tek tek düzenlenemez, kapatılamaz. "Sudo command targeting a persistence path" yalnızca `/etc/cron.d` okuyan uzun bir `bash -c` satırında da çıkar; offense puanı bunları saymaz, finding görünmeye devam eder.
 
 ## Neden?

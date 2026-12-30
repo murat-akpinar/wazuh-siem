@@ -186,7 +186,7 @@ def collect_logins(db):
 
 
 CMD_RULES = set(webshell.CMD_RULES)
-POSTURE = {"wazuh-sca", "wazuh-vd", "wazuh-rootcheck", "wazuh-it-hygiene"}   # scans, not activity
+POSTURE = {"wazuh-sca", "wazuh-vd", "wazuh-rootcheck", "wazuh-it-hygiene", "proje-image"}   # scans, not activity
 
 
 def code_of(rule):
@@ -313,7 +313,7 @@ def hot_agents():
     """{agent: titles} with a high alert of ours in the last 24 h (stock ones are too noisy to call a host
     compromised). Posture, health and unusual logins do not count."""
     skip = [f"wazuh4.r{c}" for c in (119915, 119916, 119917, 119918, 119920, 119921, 119922, 119923, 119924, 119964,
-                                    119970, 119971, 119972)]
+                                    119970, 119971, 119972, 119991, 119993)]
     a = aggregate(FINDINGS, [since(time.time() - DAY), {"terms": {"wazuh.rule.level": ["high", "critical"]}},
                              {"prefix": {"wazuh.rule.tags": "wazuh4.r"}}],
                   {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000},
@@ -764,6 +764,7 @@ def selftest():
     # what 4.x never sent to the offense engine
     assert as_alert(finding(now, None, "low")["_source"]) is None
     assert as_alert(finding(now, None, "high", integration="wazuh-sca")["_source"]) is None
+    assert as_alert(finding(now, "119993", "high", "security", "proje-image")["_source"]) is None
     fim = lambda exe: finding(now, None, "medium", integration="wazuh-fim", process={"executable": exe})["_source"]
     assert as_alert(fim("/usr/bin/dpkg")) is None and as_alert(fim("/usr/bin/cp"))
     assert as_alert(finding(now, "119901", "high")["_source"])["rule"]["groups"] == ["offense"]

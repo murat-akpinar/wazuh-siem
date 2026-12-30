@@ -57,6 +57,7 @@
 - SOC dashboards (11, SOC Overview is the home screen), monitors, retention, nightly backup with a restore test, and quarantine on 5.0 (files automatically on 119940, IP block by hand with a timeout and an allowlist)
 - Noise filter on 5.0 (docker's own firewall rules, the agent's audit watches, two units that fail every 5 s, k3s termination logs, the proc mount of LXC) with drop/keep tests, 119959 no longer counts the agent's port check when its audit record is in pieces, 119956/119963 also match a record in pieces, tests/e2e.py checks the live chain from log line to dashboard, setup.sh installs everything a new host needs
 - Network IDS on 5.0: Suricata (agent-setup/suricata), stock integration switched on, 119973 (an answer shows a successful attack), 119974/119975 (outbound to a blocklisted address or a reverse shell port), 119976/119977 (port scan from outside or by our server), offense counts for the address on the other side, silent Suricata in 119917, Network dashboard, destination IP in SOC Triage
+- Container image CVEs on 5.0: decoder for the lines of agent-setup/trivy-scan (KEV list now from CISA's GitHub copy, cisa.gov answers 403 to some networks), 119991-119993 in v5/rules/image.yml, kept out of the offense score and the critical monitor, 119993 in the KEV monitor and panels
 
 ### 🐛 Bug Fixes
 

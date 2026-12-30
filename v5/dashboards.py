@@ -7,8 +7,8 @@
 
 Ported from 4.14 (scripts/dashboards.py). Where the data went: wazuh-alerts -> findings, wazuh-archives -> events,
 rule.id -> tag wazuh4.r<ID>, rule.level -> level name, SCA and CVEs -> state indices (always the current state).
-Not ported: the four Trivy panels (container images). 119990-119993 have no 5.0 rule and no scan has run on this
-host, so they could only be empty.
+Not ported: the four Trivy panels (container images). 119993 is in the KEV panels; 119991 and 119992 are in SOC
+Project rules and in the list of SOC Triage, their title names image, CVE and package.
 Queries are Lucene, not KQL, so that `check` can run them as they are.
 """
 import base64, http.client, json, socket, ssl, sys
@@ -48,8 +48,9 @@ def rid(*ids):
 MEDIUM = f"{LEVEL}:(medium OR high OR critical)"        # 4.x level 7+
 LOW = f"{LEVEL}:(low OR medium OR high OR critical)"    # 4.x level 4+
 # 4.x level 12+. Stock "high" fires all day (docker and k3s firewall rules), so high counts only from our rules
-TOP = f"({LEVEL}:critical OR ({LEVEL}:high AND {TAG}:wazuh4.r*))"
-OFFENSE, KEV = rid(119901, 119902, 119903), rid(119970, 119971, 119972)
+# (not 119991, 4.x level 10: every critical CVE of every container image, again each day)
+TOP = f"({LEVEL}:critical OR ({LEVEL}:high AND {TAG}:wazuh4.r* AND NOT {TAG}:wazuh4.r119991))"
+OFFENSE, KEV = rid(119901, 119902, 119903), rid(119970, 119971, 119972, 119993)
 HEALTH, ANOMALY = rid(119916, 119917, 119964), rid(119920, 119921)
 HUNT = rid(119910, 119913, 119914, 119918, 119919, 119922, 119923, 119924, 119953, 119966, 119968)
 FAILED = "event.dataset:system-auth AND event.action:authentication-failure"

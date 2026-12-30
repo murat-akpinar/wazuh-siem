@@ -1,0 +1,70 @@
+# CVEs in the images of running containers, from agent-setup/trivy-scan (daily, one JSON line per HIGH/CRITICAL
+# finding, CISA KEV already looked up there). Posture, not activity: worker.py keeps this integration out of the
+# offense score. 119990 (level 0, "a Trivy line") is the decoder: the event is stored, without a finding.
+title: proje-image
+category: security
+
+decoders:
+  - name: decoder/trivy-finding/0
+    metadata:
+      title: Trivy finding
+      description: One CVE of one package in a container image.
+    parents: [decoder/proje-core/0]
+    check: >-
+      regex_match($event.original, '^[{]"trivy": ?[{].*"cve": ?"[^"]')
+    normalize:
+      - map:
+          - _json: parse_json($event.original)
+          - event.kind: event
+          - event.category: array_append(vulnerability)
+          - event.type: array_append(info)
+          - event.dataset: trivy
+          - _fixed: regex_extract($event.original, '"fixed"[:] ?"([^"]+)"')
+          - event.reason: concat('fixed in ', $_fixed)    # not set while there is no fixed version
+          - container.image.name: $_json.trivy.image
+          - container.name: $_json.trivy.container
+          - vulnerability.id: $_json.trivy.cve
+          - vulnerability.severity: $_json.trivy.severity
+          - vulnerability.score.base: float_calculate(mul, $_json.trivy.cvss, 1.0)   # a whole number (10) is refused as it is
+          - vulnerability.description: $_json.trivy.title
+          - package.name: $_json.trivy.pkg
+          - package.version: $_json.trivy.installed
+          - package.type: $_json.trivy.class    # os-pkgs or lang-pkgs
+          - package.path: $_json.trivy.target
+      - check: $_json.trivy.kev == 'yes'
+        map:
+          - vulnerability.category: array_append(cisa-kev)
+      - check: $_json.trivy.ransomware == 'Known'
+        map:
+          - vulnerability.category: array_append(ransomware)
+
+rules:
+  # one finding per line as in 4.x: a CVE in the KEV list is 119993 only
+  - metadata:
+      title: "Container image {{ container.image.name }}: critical {{ vulnerability.id }} in {{ package.name }} {{ package.version }}"
+      references: ["wazuh4:119991"]
+    level: high
+    tags: [wazuh4.r119991]
+    detection:
+      cve: {event.dataset: trivy, vulnerability.severity: CRITICAL}
+      kev: {vulnerability.category: cisa-kev}
+      condition: cve and not kev
+
+  - metadata:
+      title: "Container image {{ container.image.name }}: high {{ vulnerability.id }} in {{ package.name }} {{ package.version }}"
+      references: ["wazuh4:119992"]
+    level: low
+    tags: [wazuh4.r119992]
+    detection:
+      cve: {event.dataset: trivy, vulnerability.severity: HIGH}
+      kev: {vulnerability.category: cisa-kev}
+      condition: cve and not kev
+
+  - metadata:
+      title: "Actively exploited {{ vulnerability.id }} (CISA KEV) in container {{ container.name }} ({{ container.image.name }}, {{ package.name }})"
+      references: ["wazuh4:119993"]
+    level: high
+    tags: [wazuh4.r119993]
+    detection:
+      cve: {event.dataset: trivy, vulnerability.severity: [CRITICAL, HIGH], vulnerability.category: cisa-kev}
+      condition: cve

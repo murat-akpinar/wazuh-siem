@@ -13,7 +13,7 @@ from content import api
 FINDINGS = "wazuh-findings-v5-*"
 MONITORS = "/_plugins/_alerting/monitors"
 code = lambda *ids: {"terms": {"wazuh.rule.tags": [f"wazuh4.r{i}" for i in ids]}}
-OFFENSE, KEV = code(119901, 119902, 119903), code(119970, 119971, 119972)
+OFFENSE, KEV = code(119901, 119902, 119903), code(119970, 119971, 119972, 119993)
 SOME, NONE = "ctx.results[0].hits.total.value > 0", "ctx.results[0].hits.total.value == 0"
 agents = lambda field: {"by_agent": {"terms": {"field": "wazuh.agent.name", "size": 20}, "aggs": {
     "what": {"terms": {"field": field, "size": 10}}}}}
@@ -28,11 +28,12 @@ WANTED = {
         ("offense high or critical", "1", "ctx.results[0].aggregations.high.doc_count > 0"),
         ("offense medium", "3", f"{SOME} && ctx.results[0].aggregations.high.doc_count == 0")]),
     # 4.14: level >= 12. In 5.0 "high" starts at 10 and the stock high rules fire all day (docker's firewall
-    # rules), so: critical of any rule, high only of ours
+    # rules), so: critical of any rule, high only of ours. Not 119991 (4.14: level 10): every
+    # critical CVE of every image, again each day
     "wazuh-critical-alerts": (1, "10m", [{"bool": {"should": [
         {"term": {"wazuh.rule.level": "critical"}},
         {"bool": {"filter": [{"term": {"wazuh.rule.level": "high"}}, {"prefix": {"wazuh.rule.tags": "wazuh4.r"}}]}}]}}],
-        [OFFENSE, KEV], agents("wazuh.rule.title"), [("critical, or high from a project rule", "1", SOME)]),
+        [OFFENSE, KEV, code(119991)], agents("wazuh.rule.title"), [("critical, or high from a project rule", "1", SOME)]),
     "wazuh-kev": (60, "1d", [KEV], [], agents("vulnerability.id"), [("KEV CVE on an agent", "2", SOME)]),
     "wazuh-anomalies": (10, "20m", [code(119920, 119921)], [], agents("wazuh.rule.title"), [
         ("anomaly (119920/119921)", "2", SOME)]),
