@@ -31,7 +31,11 @@ HOST_IP=<ajanların bağlanacağı adres> bash setup.sh
 ```
 Sertifika ve parolaları üretir, stack'i başlatır, kuralları, monitörleri, müdahale kanallarını ve panoları yükler, cron'ları kurar (yedek 02:15 UTC, disk bekçisi) ve ilk yedeği alır. 4.14 manager'ının ajanlarını devralmak için `BACKUP=/var/backups/wazuh/manager-<tarih>.tgz` ekle. Panel: `https://<sunucu>`, kullanıcı `admin`, parola `config/credentials/indexer.env` içinde (yalnız root ve sahibi okur, git'e girmez).
 
-Parolalar: panelinkini `sudo grep ADMIN config/credentials/indexer.env` ile oku (`=` işaretinden sonrası). Çalışan stack'te bu dosyayı düzenlemek hiçbir şeyi değiştirmez; parolayı imajın aracıyla değiştir, yenisini bir kez ekrana yazar ve dosyaya işleyen `sed` satırını verir:
+Parolalar: panelinkini (kullanıcı `admin`) **görmek** için, `=` işaretinden sonrası:
+```sh
+sudo grep ADMIN config/credentials/indexer.env
+```
+**Değiştirmek** için imajın aracı. Bu araç mevcut parolayı göstermez: her çalıştığında yenisini koyar, bir kez ekrana yazar ve dosyaya işleyen `sed` satırını verir. O satır ve yeniden başlatma yapılmazsa worker offense üretmeyi bırakır, yedek de başarısız olur (yalnız dosyayı düzenlemek çalışan stack'te hiçbir şeyi değiştirmez):
 ```sh
 docker compose exec wazuh.indexer /password-tool.sh --user admin     # kendi parolan: printf '%s\n' '<parola>' | docker compose exec -T wazuh.indexer /password-tool.sh --user admin --stdin
 # ekrana yazılan sed satırını çalıştır, sonra:

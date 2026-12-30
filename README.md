@@ -31,7 +31,11 @@ HOST_IP=<address the agents dial> bash setup.sh
 ```
 It makes certificates and passwords, starts the stack, loads rules, monitors, response channels and dashboards, installs the cron jobs (backup 02:15 UTC, disk guard) and makes a first backup. To take over the agents of a 4.14 manager add `BACKUP=/var/backups/wazuh/manager-<date>.tgz`. Dashboard: `https://<server>`, user `admin`, password in `config/credentials/indexer.env` (root and owner only, not in git).
 
-Passwords: read the dashboard's with `sudo grep ADMIN config/credentials/indexer.env` (the text after `=`). Editing that file changes nothing on a started stack; change the password with the image's tool, which prints the new one once and the `sed` line that writes it into the file:
+Passwords: to **see** the dashboard's (user `admin`), the text after `=`:
+```sh
+sudo grep ADMIN config/credentials/indexer.env
+```
+To **change** it, use the image's tool. It never shows the current password: every run sets a new one, prints it once and prints the `sed` line that writes it into the file. Without that line and the restart the worker stops making offenses and the backup fails (editing only the file changes nothing on a started stack):
 ```sh
 docker compose exec wazuh.indexer /password-tool.sh --user admin     # own password: printf '%s\n' '<password>' | docker compose exec -T wazuh.indexer /password-tool.sh --user admin --stdin
 # run the printed sed line, then:

@@ -104,6 +104,7 @@
 - Net-tools is an agent prerequisite: the stock listening-port check (rule 533, new port = bind shell / backdoor) and rootcheck's port check run netstat, missing on all three agents, so 533 had never fired; installed on the lab agents, 533 verified with a new listener
 - Wazuh 5.0 in both READMEs (install, update, backup, quarantine, dashboards, known gaps)
 - README: reading and changing the dashboard password on 5.0 (password-tool.sh, then the worker has to restart)
+- READMEs show seeing and changing the dashboard password apart: password-tool.sh sets a new one at every run
 
 ### 🚜 Refactor
 
