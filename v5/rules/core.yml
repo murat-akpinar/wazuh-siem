@@ -46,20 +46,17 @@ standard_filters:
   # Known noise, by decoded fields (measured 2026-12-29: 70% of all findings). One filter only: several of
   # the same type are ORed by the engine, a second one would switch this one off. An event dropped here is not
   # in the indexer any more, it stays in the host's own log. In this order:
-  # 1. vaultscan: two units of another project that fail to start every 5 s (remove when they are repaired).
-  # 2. docker's own iptables calls, by their exact shape and without a login user. The iptables command itself
+  # 1. docker's own iptables calls, by their exact shape and without a login user. The iptables command itself
   #    is a second event (execve) that is kept; -F, any other chain or a login user still alerts.
-  # 3. the agent's own whodata watches (wazuh_hc: its test watch at every start). Anyone else's auditctl, and a watch removed, still alerts.
-  # 4. termination logs of k3s containers, world-writable by design; what LXC mounts under /dev/.lxc (a procfs
+  # 2. the agent's own whodata watches (wazuh_hc: its test watch at every start). Anyone else's auditctl, and a watch removed, still alerts.
+  # 3. termination logs of k3s containers, world-writable by design; what LXC mounts under /dev/.lxc (a procfs
   #    and a sysfs, nobody can put a file there), 48 "Rootkit or malware detected" per container and scan.
   - name: filter/known-noise/0
     type: post-filter
     metadata: {title: Known noise of our hosts}
     check: >-
       NOT (
-      ($wazuh.agent.name == 'vaultscan' AND $process.name == 'systemd'
-      AND regex_match($message, '^(Failed to start (traffic-sim|service-probe)[.]service|(traffic-sim|service-probe)[.]service: Failed with result .resources.[.]$)'))
-      OR (regex_match($event.original, '^(node=[^ ]+ )?type=NETFILTER_CFG .* auid=4294967295 ')
+      (regex_match($event.original, '^(node=[^ ]+ )?type=NETFILTER_CFG .* auid=4294967295 ')
       AND regex_match($process.command_line, '^/usr/s?bin/ip6?tables --wait -t (nat -[AIDN] DOCKER_(OUTPUT|POSTROUTING)( .*)?|nat -[AID] (OUTPUT|POSTROUTING) -d 127[.]0[.]0[.]11 -j DOCKER_(OUTPUT|POSTROUTING)|nat -[AD] DOCKER -p (tcp|udp) -d (0/0|127[.]0[.]0[.]1) --dport [0-9]+ -j DNAT --to-destination 172[.].*|raw -[AD] PREROUTING -d 172[.][0-9.]+ ! -i (br-|docker0).*|raw -[AD] PREROUTING -p (tcp|udp) -d 127[.]0[.]0[.]1 --dport [0-9]+ ! -i lo -j DROP|filter -[AID] DOCKER ! -i (br-|docker0).*)$'))
       OR ($process.executable == '/var/ossec/bin/wazuh-syscheckd'
       AND regex_match($event.original, '^(node=[^ ]+ )?type=CONFIG_CHANGE msg=audit[(][^)]+[)]: auid=4294967295 ses=4294967295 subj=[^ ]+ op=(add_rule key="wazuh_(fim|hc)"|remove_rule key="wazuh_hc") '))
