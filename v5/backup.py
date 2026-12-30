@@ -14,10 +14,14 @@ Left out: the CVE feed (12 GB) and the threat feeds, downloaded again; raw event
 again on this same disk, and the worker keeps the 30-day history it needs in worker.db; the users of the indexer
 (.opendistro_security: admin certificate only), setup.sh makes them again from config/credentials.
 
-Everything lost: unpack config-*.tgz to ~/wazuh5, `setup.sh`, `backup.py restore <stamp>`, stop the worker, then
-restore indices, e.g. the findings of one category and the dashboards:
+Everything lost: give the new machine the old address (agents and certificates know it), bring $BACKUP_DIR back, then
+  mkdir ~/wazuh5 && sudo tar xzpf /var/backups/wazuh5/config-<stamp>.tgz --numeric-owner -C ~/wazuh5
+  cd ~/wazuh5 && HOST_IP=<address> RESTORE=<stamp> bash setup.sh      (RESTORE: agents before the ports open)
+(--numeric-owner: the certificates belong to group 101 of the images, by name it becomes whatever docker's group is there.)
+setup.sh loads rules, dashboards and monitors from the files. Findings: docker compose stop wazuh.worker, then per category
   DELETE /_data_stream/wazuh-findings-v5-security      (the new, empty one)
   POST /_snapshot/backup/<stamp>/_restore {"indices": "wazuh-findings-v5-security*,.ds-wazuh-findings-v5-security-*", "include_global_state": false}
+and docker compose start wazuh.worker. Changes made in the dashboard UI: the same with DELETE /.kibana_1 and "indices": ".kibana_1".
 Both names: the security plugin only knows the .ds- index (404/403 without it), and without the stream's own name the
 index comes back outside its data stream. The retention policy attaches itself within minutes.
 Copy $BACKUP_DIR to another machine (scripts/backup-pull.sh): this one shares its disk with what it backs up.

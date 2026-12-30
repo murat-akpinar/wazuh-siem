@@ -88,6 +88,7 @@
 - Offense score on 5.0 counts deleted firewall rules and changed audit configuration again, and a "persistence path" finding only when the command writes there
 - First fresh install of 5.0: the worker starts after the rules are loaded, backup.py verify accepts a manager without agents, KEV list from the CISA copy on GitHub (cisa.gov answered 403 on one network), content.py test retries the 4.x samples right after a deploy
 - backup.py restore on 5.0 left the manager stopped: unpacking dropped group write and the manager refuses /etc/wazuh-manager with mode 0750; verify now compares the modes too. The documented restore of a findings stream answered 404, corrected
+- Recovery of 5.0 on a new machine, found by a rehearsal: setup.sh RESTORE=<stamp> puts the agent keys back before the agent ports open (a 5.0 agent that met the empty manager threw away its re-enrollment secret and stayed out until restarted), the worker no longer fails on a worker-data/ owned by root, snapshots copied back from another machine get their owner again, and the documented unpacking keeps the numeric group of the certificates
 - backup-pull.sh deleted every off-host copy, the new one included, once the backups on the manager were older than 14 days (the copy took the date of the source); half-written .part files are left out
 
 ### 📚 Documentation
