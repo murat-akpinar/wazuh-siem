@@ -84,7 +84,7 @@ sudo bash agent-setup/suricata/install.sh <interface>      # image, rules (ET Op
 | 119975 | medium | It connects to a usual port of reverse shells, miners or IRC (4444, 1337, 3333…) |
 | 119976 / 119977 | medium / high | 20 or more TCP ports of one address tried in 10 minutes, from outside / by a server of ours |
 
-They count for the offense of the address on the other side, also when our server is the source of the packet. A server whose Suricata goes silent raises 119917.
+They count for the offense of the address on the other side, also when our server is the source of the packet. Except `ET SCAN Potential SSH Scan`: it only counts connections to port 22, an admin's own too, so it stays a finding but is no sign of an attacker (119914) and scores nothing. A server whose Suricata goes silent raises 119917.
 
 ### Container images (Trivy)
 `agent-setup/trivy-scan` scans the images of the running containers every night and writes one line per HIGH/CRITICAL CVE, already compared with CISA KEV; the Wazuh agent of that server sends them. On each Docker host (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
@@ -119,7 +119,7 @@ They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".
 - Network: TCP scans only (UDP is left to the signatures), and not one port tried on many hosts. The content of encrypted traffic is not seen. `install.sh` has not been run on a real server yet; its compose file, rule update and rotation were tested in a Docker lab (2026-12-30).
 - Container images: when `trivy-scan` cannot download the KEV list (CISA's copy on GitHub) it says so on stderr and flags nothing: no 119993 that day, the CVE comes as 119991 or 119992. The four image panels of the 4.14 `Vulnerabilities` board were not ported. No real scan has gone through 5.0 yet, only sample lines (2026-12-30).
-- Not ported: VirusTotal.
+- Not ported: VirusTotal. Known hashes are caught by the project list (119940) only.
 - Stock rules cannot be edited or switched off one by one. "Sudo command targeting a persistence path" also fires on a long `bash -c` line that only reads `/etc/cron.d`; the offense score ignores those, the finding stays.
 
 ## Why?

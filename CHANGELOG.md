@@ -94,6 +94,7 @@
 - Before the first rollout on the real server, from a review: containers get 60 s to stop (a host reboot gave 10 s), Suricata's nightly rule reload moved to 04:40 (it doubled memory while trivy-scan ran) and its install waits 180 s without a false failure, backup-pull.sh keeps the old copies when the new one holds no manager backup, the nightly image scan no longer counts as an unusual volume of alerts (119920/119921)
 - respond.py block claimed success although the agent could not apply the block (no firewall tool, no right to use it): the manager gets no result back, the command now says sent, not confirmed, and what to look for in the agent's active-responses.log. It also refused an agent for up to 10 minutes after its upgrade to 5.0: the version now comes from the manager, not from the metrics index
 - dashboards.py load: network.bytes was stored as text when no Suricata event had arrived yet, the traffic panel of the Network board showed an error
+- worker.py: Suricata's "ET SCAN Potential SSH Scan" (a count of connections to port 22) no longer makes an address an attacker (false 119914 for an admin's ssh) and no longer scores
 
 ### 📚 Documentation
 

@@ -231,7 +231,9 @@ def as_alert(s, own=None):
 # Docker's own firewall rules and the agent's audit watches are filtered before (rules/core.yml, known-noise). What
 # is left without an attack are the iptables-restore calls of docker and k3s, whose content the log does not
 # tell: visible, but no score. A deleted rule or a changed audit configuration does score.
-NOISE = re.compile(r"Firewall rule (added|modified)$")
+# Suricata's "Potential SSH Scan" (and OUTBOUND) is only a number of connections to port 22 in a time: an admin's own ssh
+# is one. Not a sign of an attacker either (119914): failed logins say that, from the server's own log.
+NOISE = re.compile(r"Firewall rule (added|modified)$|Suricata alert - .*ET SCAN Potential SSH Scan")
 # The stock rule "Sudo command targeting a persistence path" asks for a writing tool and such a path anywhere in the
 # line: a long `bash -c "cp a b; cat /etc/cron.d/x"` is one. It scores when both are in the same command.
 PERSISTS = re.compile(r"(>|\b(tee|cp|mv|install|ln|rsync|touch|truncate|dd|vim?|nano|emacs|sudoedit|sed)\b)[^;|&\n]*"
@@ -257,7 +259,8 @@ def collect_findings(db):
             own = server_ips() if own is None else own
             ip = peer(s, own)
         exe, line = g(s, "process.executable", ""), g(s, "process.command_line")
-        if (g(s, "wazuh.integration.category") == "applications" or g(s, "wazuh.integration.name") == "suricata") and ip and level >= 8:
+        if (g(s, "wazuh.integration.category") == "applications" or g(s, "wazuh.integration.name") == "suricata") and ip and level >= 8 \
+                and not NOISE.match(s["wazuh"]["rule"]["title"]):
             new(db, "act", (eid, "attack", t, agent, ip, None, s["wazuh"]["rule"]["title"],
                             g(s, "http.response.status_code"), 1))
         if code in CMD_RULES and by_web_user(s):
@@ -752,6 +755,17 @@ def selftest():
     one = web(old - 300, "119986", tactics=["Discovery"])
     assert findings(one) == []
     assert logins(login(old - 200, "198.51.100.30", "x")) == ["119913", "119914"]
+    # Suricata's SSH scan signatures count connections, a user's own too: no attacker, no score. Another signature is
+    def ids_alert(ip, name):
+        f = web(old - 300, None, "medium", ip, status=None)
+        f["_source"]["wazuh"]["agent"] = {"id": "3", "name": "ids01"}     # keeps web01's score as the next asserts expect
+        f["_source"]["wazuh"]["integration"] = {"name": "suricata", "category": "security"}
+        f["_source"]["wazuh"]["rule"]["title"] = f"Suricata alert - Attempted information leak or exfiltration detected - {name}"
+        return f
+    scans = [ids_alert("198.51.100.40", "ET SCAN Potential SSH Scan" + x) for x in ("", " OUTBOUND")]
+    assert findings(*scans, ids_alert("198.51.100.41", "ET SCAN Nmap Scripting Engine")) == []
+    assert logins(login(old - 200, "198.51.100.40", "x"), login(old - 200, "198.51.100.41", "x")) == ["119914"]
+    assert as_alert(scans[0]["_source"]) is None
     # a second kind of attack from that address opens an offense, once; the event's lower findings do not count
     two = web(old - 299, "119981", tactics=["Execution"])
     low = finding(old - 299, None, "medium", "applications", "apache-http", eid=two["_source"]["wazuh"]["event"]["id"],
