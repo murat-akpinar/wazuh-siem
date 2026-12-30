@@ -2,7 +2,7 @@
 """Active response of the 5.0 stack: quarantine of malicious files (automatic, as in 4.14) and IP block (by hand).
 
   respond.py setup                     channels and the monitor (creates or updates them by name)
-  respond.py block AGENT IP [MINUTES]  AGENT drops everything from IP, undone by the agent after MINUTES (60)
+  respond.py block AGENT IP [MINUTES]  asks AGENT to drop everything from IP, undone by the agent after MINUTES (60)
   respond.py install                   as root on the 5.0 agent (this host): quarantine script, allowlist, agent restart
   respond.py selftest
 
@@ -10,10 +10,12 @@ Automatic is only what 4.14 did: 119940 (hash on the project list) -> the file i
 deleted, never put back by a timer. 4.14 blocked no address, so nothing does here: the channel "block-ip" has no monitor.
 To make a rule block, give it an Active Response monitor with that channel (Alerting > Monitors).
 Only agents from 5.0 on: the manager does not send responses to 4.14 agents (vaultscan, repo).
+The manager gets no result back (responses are fire-and-forget, and nothing decodes block-ip's lines): whether a block
+was applied is only in the agent's active-responses.log.
 Allowlist: checked here and, for every response with a source.ip, by the agent (ossec.conf). The agent adds its manager's
 address and loopback on its own. End all blocks of an agent early: restart it (it undoes them when it stops).
 """
-import ipaddress, os, re, shutil, subprocess, sys, time, uuid
+import importlib, ipaddress, os, re, shutil, subprocess, sys, time, urllib.parse, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -83,11 +85,12 @@ def block(agent, ip, minutes=60):
         sys.exit(f"{ip} is protected ({net}), nothing done")
     if not 1 <= minutes <= 7 * 24 * 60:
         sys.exit("MINUTES: 1 to 10080")
-    hits = api("POST", "/wazuh-metrics-agents/_search", {"size": 1, "sort": [{"@timestamp": "desc"}], "query": {
-        "term": {"wazuh.agent.name": agent}}})["hits"]["hits"]
-    if not hits:
+    # from the manager, not from wazuh-metrics-agents: that is up to 10 minutes behind an upgrade to 5.0
+    manager = importlib.import_module("import-agents")
+    found = manager.api("GET", f"/agents?name={urllib.parse.quote(agent)}&select=id,name,version", manager.token())["affected_items"]
+    if not found:
         sys.exit(f"no agent {agent}")
-    a = hits[0]["_source"]["wazuh"]["agent"]
+    a = found[0]
     if not gets_responses(a.get("version", "")):
         sys.exit(f"{agent} runs {a.get('version')}: only agents from 5.0 on get responses")
     a = {k: a[k] for k in ("id", "name", "version") if k in a}
@@ -103,7 +106,9 @@ def block(agent, ip, minutes=60):
         "@timestamp": now, "event": {"doc_id": doc, "index": "wazuh-events-v5-security"}, "wazuh": {"agent": a, "active_response": {
             "name": "block-ip", "type": "stateful", "stateful_timeout": minutes * 60, "executable": "block-ip", "location": "local",
             "extra_arguments": None, "agent_id": None}}})
-    print(f"{text}. The agent gets it within a minute: {OSSEC}/logs/active-responses.log")
+    print(f"{text}: sent, NOT confirmed (the manager gets no result back). On {agent}, within a minute:\n"
+          f"  grep block-ip {OSSEC}/logs/active-responses.log\n"
+          "  'successfully blocked' = done; 'firewall methods failed' or 'Command failed' = nothing is blocked")
 
 
 def with_allowlist(conf):
@@ -141,7 +146,7 @@ def selftest():
         assert protected(ip), ip
     for ip in ("203.0.113.5", "8.8.8.8", "192.168.2.1", "2001:db8::1"):
         assert not protected(ip), ip
-    assert [gets_responses(v) for v in ("Wazuh v4.14.9", "v4.9.0", "", "Wazuh v5.0.0", "v10.1.0")] == [False] * 3 + [True] * 2
+    assert [gets_responses(v) for v in ("Wazuh v4.14.9", "v4.14.9", "", "Wazuh v5.0.0", "v5.0.0", "v10.1.0")] == [False] * 3 + [True] * 3   # index and API spelling
     conf = "<a>\n  <active-response>\n    <disabled>no</disabled>\n  </active-response>\n</a>\n"
     once = with_allowlist(conf)
     assert once.count("<allowlist>") == len(ALLOW) and with_allowlist(once) == once
