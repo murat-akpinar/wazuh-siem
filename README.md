@@ -68,7 +68,7 @@ Raw events are not in it. New machine: unpack the configuration, then `HOST_IP=<
 
 ### Quarantine and IP block
 - 119940 (hash on the project list in `rules/ioc.yml`) moves the file to `/var/ossec/quarantine` on its own, two to three minutes after it was written. Nothing is deleted. Result: 119941 or 119942.
-- `python3 respond.py block <agent> <IP> [minutes]` blocks an address by hand; the agent undoes it when the time is over. Local networks are on an allowlist. No rule blocks an address on its own.
+- `python3 respond.py block <agent> <IP> [minutes]` asks the agent to block an address; the agent undoes it when the time is over. No result comes back: whether it was applied is in the agent's `active-responses.log`. Local networks are on an allowlist. No rule blocks an address on its own.
 - Both need a 5.0 agent, and once `sudo python3 -B respond.py install` on it (`upgrade-agent.sh` does that).
 
 ### Network (Suricata)

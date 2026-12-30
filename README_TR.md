@@ -68,7 +68,7 @@ Ham olaylar yedekte yoktur. Yeni makine: ayar arşivini aç, sonra `HOST_IP=<esk
 
 ### Karantina ve IP engeli
 - 119940 (`rules/ioc.yml`'deki proje listesinde olan hash) dosyayı yazıldıktan 2-3 dakika sonra kendiliğinden `/var/ossec/quarantine`'e taşır. Hiçbir şey silinmez. Sonuç: 119941 ya da 119942.
-- `python3 respond.py block <ajan> <IP> [dakika]` adresi elle engeller, süre bitince ajan kaldırır. Yerel ağlar izin listesinde. Hiçbir kural kendiliğinden IP engellemez.
+- `python3 respond.py block <ajan> <IP> [dakika]` ajandan adresi engellemesini ister, süre bitince ajan kaldırır. Sonuç geri gelmez: uygulanıp uygulanmadığı ajanın `active-responses.log` dosyasındadır. Yerel ağlar izin listesinde. Hiçbir kural kendiliğinden IP engellemez.
 - İkisi de 5.0 ajanı ve orada bir kez `sudo python3 -B respond.py install` ister (`upgrade-agent.sh` bunu yapar).
 
 ### Ağ (Suricata)
