@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Scan the images of running Docker containers with Trivy and append one JSON line per
 HIGH/CRITICAL finding to /var/log/trivy/findings.json (read by the Wazuh agent, rules
-119990-119999). Findings in CISA KEV are flagged here, so the manager needs no list. An image that
-could not be scanned gets a line with "error" instead (119994), and the exit code is 1. The last
-line, "scan", says that it ran: without one for 30 hours the worker raises 119916.
+119990-119999). Findings in CISA KEV are flagged here, so the manager needs no list; without the list
+they say "kev": "unknown" and a line "kev_error" is written (119995). An image that could not be scanned
+gets a line with "error" instead (119994). Both make the exit code 1. The last line, "scan", says that
+it ran: without one for 30 hours the worker raises 119916.
 Stdlib only. Run as root (Docker socket), daily from cron:
   install -m 755 trivy-scan /usr/local/sbin/
   echo '30 3 * * * root /usr/local/sbin/trivy-scan' > /etc/cron.d/trivy-scan
 
 Self-test: trivy-scan --selftest
 """
+import io  # selftest only
 import json
 import os
 import shutil  # selftest only
@@ -37,20 +39,20 @@ def running_images():
 
 
 def kev_catalog():
-    try:
-        with urllib.request.urlopen(KEV_URL, timeout=60) as r:
-            return {v["cveID"]: v for v in json.load(r)["vulnerabilities"]}
-    except Exception as e:  # noqa: BLE001 - no KEV flags beats no scan
-        print(f"trivy-scan: KEV download failed: {e}", file=sys.stderr)
-        return {}
+    with urllib.request.urlopen(KEV_URL, timeout=60) as r:
+        kev = {v["cveID"]: v for v in json.load(r)["vulnerabilities"]}
+    if not kev:
+        raise ValueError("the list has no CVE")
+    return kev
 
 
 def findings(report, containers, kev):
+    """kev None: the list could not be loaded"""
     for res in report.get("Results") or []:
         for v in res.get("Vulnerabilities") or []:
             cve = v["VulnerabilityID"]
             scores = [s.get("V3Score", 0) for s in (v.get("CVSS") or {}).values()]
-            k = kev.get(cve)
+            k = (kev or {}).get(cve)
             yield {"trivy": {
                 "image": report.get("ArtifactName", ""),
                 "container": ", ".join(containers),
@@ -63,7 +65,7 @@ def findings(report, containers, kev):
                 "class": res.get("Class", ""),   # os-pkgs or lang-pkgs
                 "target": res.get("Target", ""),
                 "title": v.get("Title", "")[:200],
-                "kev": "yes" if k else "no",
+                "kev": "unknown" if kev is None else "yes" if k else "no",
                 "ransomware": k.get("knownRansomwareCampaignUse", "") if k else "",
             }}
 
@@ -85,6 +87,7 @@ def selftest():
     # a scan that failed leaves a line for the agent and a non-zero exit, the other images are still scanned
     global OUT, kev_catalog
     d = tempfile.mkdtemp()
+    real_kev, real_open = kev_catalog, urllib.request.urlopen
     OUT, kev_catalog = os.path.join(d, "out", "findings.json"), lambda: kev
     path, stderr = os.environ["PATH"], sys.stderr
 
@@ -114,8 +117,18 @@ def selftest():
             assert code == 1 and lines == [{"image": "all", "container": "", "error": "no docker"}], (code, lines)
             code, lines = scan(two, good)
             assert code == 0 and len(lines) == 4, (code, lines)
+            # without the KEV list nobody knows whether a CVE is in it: never "no", and a line for the agent (119995)
+            kev_catalog = real_kev
+            for body in (b"<html>", b"{}", b'{"vulnerabilities": []}', b'{"vulnerabilities": null}', b""):
+                urllib.request.urlopen = lambda *a, **k: io.BytesIO(body)
+                code, lines = scan(two, good)
+                assert code == 1 and len(lines) == 5 and list(lines[0]) == ["kev_error"] and lines[0]["kev_error"], (body, code, lines)
+                assert {e["kev"] for e in lines[1:]} == {"unknown"}, (body, lines)
+            urllib.request.urlopen = lambda *a, **k: io.BytesIO(b'{"vulnerabilities": [{"cveID": "CVE-1"}]}')
+            code, lines = scan(two, good)
+            assert code == 0 and [e["kev"] for e in lines] == ["yes", "no"] * 2, (code, lines)
     finally:
-        os.environ["PATH"], sys.stderr = path, stderr
+        os.environ["PATH"], sys.stderr, urllib.request.urlopen = path, stderr, real_open
         shutil.rmtree(d)
     print("trivy-scan selftest ok")
 
@@ -124,9 +137,15 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     # append (the agent reads new lines); start over once it grows past MAX_SIZE
     mode = "w" if os.path.exists(OUT) and os.path.getsize(OUT) > MAX_SIZE else "a"
-    kev = kev_catalog()
     n = failed = 0
     with open(OUT, mode) as f:
+        try:
+            kev = kev_catalog()
+        except Exception as e:  # noqa: BLE001 - no KEV flags beats no scan
+            kev = None
+            print(f"trivy-scan: KEV list not loaded: {e!r}", file=sys.stderr)
+            f.write(json.dumps({"trivy": {"kev_error": repr(e)[:300]}}) + "\n")
+
         def error(img, names, e):
             nonlocal failed
             failed += 1
@@ -153,7 +172,7 @@ def main():
                 n += 1
         f.write(json.dumps({"trivy": {"scan": f"{len(images)} images, {n} findings, {failed} failed"}}) + "\n")
     print(f"trivy-scan: {n} findings, {failed} failed")
-    return 1 if failed else 0
+    return 1 if failed or kev is None else 0
 
 
 if __name__ == "__main__":

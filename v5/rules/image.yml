@@ -37,6 +37,9 @@ decoders:
       - check: $_json.trivy.ransomware == 'Known'
         map:
           - vulnerability.category: array_append(ransomware)
+      - check: $_json.trivy.kev == 'unknown'
+        map:
+          - vulnerability.category: array_append(cisa-kev-unknown)
 
   - name: decoder/trivy-error/0
     metadata:
@@ -56,6 +59,23 @@ decoders:
           - event.reason: $_json.trivy.error
           - container.image.name: $_json.trivy.image
           - container.name: $_json.trivy.container
+
+  - name: decoder/trivy-kev-error/0
+    metadata:
+      title: Trivy scan without the KEV list
+      description: The CISA KEV list could not be loaded, the CVEs of this run are not compared with it.
+    parents: [decoder/proje-core/0]
+    check: >-
+      regex_match($event.original, '^[{]"trivy": ?[{]"kev_error": ?"[^"]')
+    normalize:
+      - map:
+          - _json: parse_json($event.original)
+          - event.kind: event
+          - event.category: array_append(vulnerability)
+          - event.type: array_append(info)
+          - event.dataset: trivy
+          - event.outcome: unknown    # the images were scanned: failure is 119994
+          - event.reason: $_json.trivy.kev_error
 
   - name: decoder/trivy-done/0
     metadata:
@@ -113,3 +133,12 @@ rules:
     detection:
       scan: {event.dataset: trivy, event.outcome: failure}
       condition: scan
+
+  - metadata:
+      title: "CISA KEV list not loaded by trivy-scan, the image CVEs of this run are not checked for active exploitation: {{ event.reason }}"
+      references: ["wazuh4:119995"]
+    level: medium
+    tags: [wazuh4.r119995]
+    detection:
+      list: {event.dataset: trivy, event.outcome: unknown}
+      condition: list

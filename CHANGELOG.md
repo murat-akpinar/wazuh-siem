@@ -108,6 +108,7 @@
 - Content.py turns a project detector, integration or policy that was switched off back on; it said "unchanged" and the rules stayed silent
 - 119913 no longer gets lost for a blocklisted address: 119912 has the same event ID and no HTTP status, and when it came first the attack's 200 was thrown away
 - A failed nightly renewal of the Suricata rules is no longer hidden: suricata-update exits 0 when it cannot download (with 394 instead of 54000 rules on a new install), now it fails, keeps the old rules and says why in the journal; 119916 when the rules were not renewed for 3 days
+- Trivy-scan without the KEV list (download failed, empty or broken) raises 119995 and exits 1, and its CVEs say "unknown"; before every CVE was reported as not in KEV and nothing showed in the SIEM
 
 ### 📚 Documentation
 

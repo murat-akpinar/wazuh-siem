@@ -7,3 +7,5 @@
 {"trivy": {"image": "nginx:1.25", "severity": "CRITICAL", "kev": "no"}}
 {"trivy": {"image": "registry.local:5000/app:latest", "container": "app", "error": "FATAL Fatal error: write /var/cache/trivy: no space left on device"}}
 {"trivy": {"scan": "2 images, 7 findings, 1 failed"}}
+{"trivy": {"kev_error": "URLError(gaierror(-3, 'Temporary failure in name resolution'))"}}
+{"trivy": {"image": "nginx:1.25", "container": "web", "cve": "CVE-2026-1004", "severity": "CRITICAL", "pkg": "openssl", "installed": "3.0.1", "fixed": "", "cvss": 9.8, "class": "os-pkgs", "target": "nginx:1.25", "title": "scanned without the KEV list", "kev": "unknown", "ransomware": ""}}
