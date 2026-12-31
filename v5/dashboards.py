@@ -433,7 +433,7 @@ def check():
                 must = [{"query_string": {"query": q or "*", "analyze_wildcard": True}}] + ([{"range": {time: {"gte": begin}}}] if time else [])
                 if kind(o) in ("table", "pie", "histogram"):    # these skip a document that lacks one of the fields
                     must += [{"exists": {"field": f}} for f in fields]
-                r = content.api("POST", f"/{index}/_search", {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": must}}, "aggs": aggs})
+                r = content.api("POST", f"/{index}/_search", {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": must}}, "aggs": aggs}, partial=True)
                 hits.append(r["hits"]["total"]["value"])
             missing = [f for f in fields if hits[1] and not r["aggregations"][f]["doc_count"]]
             state = "BROKEN" if r["_shards"]["failed"] or missing else "ok" if hits[0] else "quiet" if hits[1] else "EMPTY"

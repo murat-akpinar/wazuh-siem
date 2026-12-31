@@ -15,6 +15,7 @@ manager/integrations/.
 import base64, fcntl, http.client, importlib.machinery, importlib.util, json, os, socket, ssl, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -57,7 +58,8 @@ def password():
     sys.exit("no admin password in config/credentials/indexer.env")
 
 
-def api(method, path, body=None):
+def api(method, path, body=None, partial=False):
+    """partial: also take a search or count that not every shard answered (the caller looks at _shards)."""
     if not hasattr(api, "auth"):
         api.tls = ssl.create_default_context(cafile=HERE / "config/root-ca.pem")
         api.auth = "Basic " + base64.b64encode(f"admin:{password()}".encode()).decode()
@@ -73,7 +75,14 @@ def api(method, path, body=None):
         time.sleep(1 + attempt)
     if r.status not in (200, 201):
         raise SystemExit(f"{method} {path} -> {r.status}: {text[:600]}")
-    return json.loads(text)
+    r = json.loads(text)
+    # 200 too when shards are missing (just after a restart, short of memory): the hits are then only some of them. Not
+    # `failed` alone: a shard that is not assigned need not be counted there. Writes report missing replicas, always here.
+    if not partial and path.split("?")[0].endswith(("/_search", "/_search/scroll", "/_count")):
+        shards = r.get("_shards", {})
+        if r.get("timed_out") or shards.get("failed") or shards.get("successful", 0) < shards.get("total", 0):
+            raise SystemExit(f"{method} {path} -> incomplete: timed_out {r.get('timed_out')}, {json.dumps(shards)[:600]}")
+    return r
 
 
 def search(index, query, size=1000):
@@ -533,6 +542,29 @@ def selfcheck():
     build = keep_last(lambda old, feeds: "".join(f"{e}:feed:{n}\n" for n in feeds for e in feeds[n]), lambda e: [e])
     assert build(["1:feed:a", "2:feed:b"], {"a": [], "b": ["3"]}) == "3:feed:b\n1:feed:a\n"
     assert build([], {"a": []}) == ""
+
+    # a search or count that not every shard answered is an error, not a short result; a write is not (one node: no replica)
+    global Indexer
+    real, reply = Indexer, {}
+    Indexer = lambda *a, **k: SimpleNamespace(request=lambda *a: None, close=lambda: None, getresponse=lambda: SimpleNamespace(
+        status=200, read=lambda: json.dumps(reply).encode()))
+    api.tls = api.auth = None
+    def refused(path, **more):
+        reply.clear()
+        reply.update(more)
+        try:
+            return api("POST", path) != reply
+        except SystemExit:
+            return True
+    full, part = {"total": 4, "successful": 4, "failed": 0}, {"total": 4, "successful": 1, "failed": 3}
+    unassigned = {"total": 2, "successful": 1, "failed": 0}
+    for path in ("/x/_search", "/x/_search?scroll=2m", "/_search/scroll", "/x/_count"):
+        assert not refused(path, _shards=full) and not refused(path, _shards={"total": 0, "successful": 0, "failed": 0}), path
+        assert refused(path, _shards=part) and refused(path, _shards=unassigned) and refused(path, _shards=full, timed_out=True), path
+    assert not refused("/x/_create/1", _shards=unassigned)
+    assert api("POST", "/x/_search", partial=True) == reply
+    Indexer = real
+    del api.tls, api.auth
     print(f"ok, {sum(len(f['rules']) for f in load())} rules load")
 
 
