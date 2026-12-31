@@ -13,6 +13,7 @@ Put back: mv /var/ossec/quarantine/<name> <original path>; chmod/chown as before
 """
 import errno
 import hashlib
+import io  # selftest only
 import json
 import os
 import shutil  # selftest only
@@ -127,7 +128,10 @@ def main():
                       "command": "check_keys", "parameters": {"keys": [path or ""]}}), flush=True)
     if json.loads(sys.stdin.readline() or "{}").get("command") != "continue":
         return
-    result, reason, dest = quarantine(path, algo, expected)
+    try:
+        result, reason, dest = quarantine(path, algo, expected, QDIR)
+    except OSError as e:   # chattr +i, full or read-only disk: without a line here nobody learns that the file is still there
+        result, reason, dest = "refused", f"error: {e}", ""
     log({"quarantine": {"result": result, "reason": reason, "file": path, "to": dest,
                         algo: expected, "rule": (alert.get("rule") or alert.get("wazuh", {}).get("rule", {})).get("id")}})
 
@@ -156,6 +160,23 @@ def selftest():
     assert target({"data": {"virustotal": {"source": {"file": "/a", "sha1": "b"}}}}) == ("/a", "sha1", "b")
     assert target({"syscheck": {"path": "/a", "sha256_after": "c"}}) == ("/a", "sha256", "c")
     assert target({"file": {"path": "/a", "hash": {"sha256": "d"}}}) == ("/a", "sha256", "d")
+    # an error on the way (here: the quarantine cannot be created) is reported, not a crash without a log line
+    global QDIR, LOG
+    QDIR, LOG = os.path.join(f, "q"), os.path.join(d, "log")
+    with open(f, "wb") as fh:
+        fh.write(b"x")
+    stdin, stdout = sys.stdin, sys.stdout
+    sys.stdin = io.StringIO(json.dumps({"command": "enable", "file": {"path": f, "hash": {"sha256": sha}}})
+                            + '\n{"command": "continue"}\n')
+    sys.stdout = io.StringIO()
+    try:
+        main()
+    finally:
+        sys.stdin, sys.stdout = stdin, stdout
+    with open(LOG) as fh:
+        rec = json.loads(fh.read().split("quarantine: ", 1)[1])["quarantine"]
+    assert rec["result"] == "refused" and "Not a directory" in rec["reason"] and rec["file"] == f, rec
+    assert os.path.exists(f)
     shutil.rmtree(d)
     print("quarantine selftest ok")
 

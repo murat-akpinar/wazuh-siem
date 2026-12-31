@@ -98,6 +98,7 @@
 - worker.py: Suricata's "ET SCAN Potential SSH Scan" (a count of connections to port 22) no longer makes an address an attacker (false 119914 for an admin's ssh) and no longer scores
 - worker.py: 119979 could name an address that logged in after the file was changed. Login and file change are compared by the time they happened (event.start, FIM event.created), not by their arrival; 119968 pairs a file with its web request by that time too
 - A search or count that not every shard answered is an error, not a short result (just after an indexer restart the worker skipped the logins it could not read)
+- Quarantine reports 119942 when the move itself fails (chattr +i, full or read-only disk), before it stopped without a log line
 
 ### 📚 Documentation
 
