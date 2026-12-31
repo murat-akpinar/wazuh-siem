@@ -90,6 +90,11 @@ sudo bash agent-setup/suricata/install.sh <arayüz>      # imaj, kurallar (ET Op
 
 Paketin kaynağı bizim sunucumuz olsa da puan karşı taraftaki adresin offense'ine yazılır. Suricata'sı susan sunucu 119917 üretir.
 
+### Komut ve dosya alarmlarının kaynak IP'si
+| ID | Seviye | Ne |
+|---|---|---|
+| 119978 / 119979 | low | Kendisinde IP olmayan, medium ve üstü komut ya da dosya alarmının arkasındaki kaynak IP. 119978: komutun audit oturumundan, kesin, `sudo` sonrasında da. 119979: aday, o kullanıcının önceki bir günde girdiği adresler (dosya değişikliğinde oturum numarası yok). auditd / whodata ister; cron ve servisler için çıkmaz |
+
 ### Container imajları (Trivy)
 `agent-setup/trivy-scan` her gece çalışan container'ların imajlarını tarar, HIGH/CRITICAL CVE başına bir satır yazar ve CISA KEV ile kendisi karşılaştırır; o sunucunun Wazuh ajanı gönderir. Her Docker host'unda ([Trivy](https://trivy.dev/latest/getting-started/installation/) gerekir):
 ```sh

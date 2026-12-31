@@ -90,6 +90,20 @@ rules:
     mitre: {technique: {id: [T1505, T1105], name: [Server Software Component, Ingress Tool Transfer]}, subtechnique: {id: [T1505.003], name: ["Server Software Component: Web Shell"]}}
     detection: {worker: {event.dataset: proje-worker, event.code: "119968"}, condition: worker}
 
+  # --- the address behind an alert on a command or file. Low: the alert itself has its own level and is already
+  # counted by the offense engine and the monitors
+  - metadata: {title: "{{ user.name }}, logged in from {{ source.ip }}: {{ event.reason }}", references: ["wazuh4:119978"]}
+    level: low
+    tags: [wazuh4.r119978, attack.t1078]
+    mitre: {technique: {id: [T1078], name: [Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119978"}, condition: worker}
+
+  - metadata: {title: "{{ user.name }}, probably from {{ source.ip }} (candidate source): {{ event.reason }}", references: ["wazuh4:119979"]}
+    level: low
+    tags: [wazuh4.r119979, attack.t1078]
+    mitre: {technique: {id: [T1078], name: [Valid Accounts]}}
+    detection: {worker: {event.dataset: proje-worker, event.code: "119979"}, condition: worker}
+
   # --- volume per server against its own last 14 days (4.x: anomaly detection plugin, not in 5.0)
   - metadata: {title: "Anomaly: {{ event.reason }}", references: ["wazuh4:119920"]}
     level: medium

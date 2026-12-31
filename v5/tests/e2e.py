@@ -47,7 +47,7 @@ def scenario():
         sshd(f"Failed password for {USER} from {IP} port {40000 + i} ssh2")
     time.sleep(3)
     sshd(f"Accepted password for {USER} from {IP} port 50001 ssh2")
-    for cmd in (["whoami"], ["hostname"], ["ip", "-br", "link"], ["ss", "-tln"], ["whoami"]):
+    for cmd in (["whoami"], ["hostname"], ["ip", "-br", "link"], ["ss", "-tln"], ["whoami"], ["base64", "--version"]):
         subprocess.run(cmd, stdout=subprocess.DEVNULL, check=True)
     # moved, not written in place: FIM hashes the finished file (a slow write is hashed while still empty)
     for target, text in ((SCRIPT, f"<?php // wztest-e2e {MARK}, no code\n"),
@@ -117,6 +117,9 @@ CHECKS = {   # in the order of the chain
     "worker   119913 login after web attack": lambda: count(FINDINGS, rule(119913), ip),
     "worker   119914 login of an attacker": lambda: count(FINDINGS, rule(119914), ip),
     "worker   119960 discovery burst": lambda: count(FINDINGS, rule(119960), {"term": {"user.name": os.environ.get("USER", "")}}),
+    # run over ssh: 119978 fails if the agent sends no login record of auditd, or the event keeps no raw record
+    "worker   119978 command with the address of its session": lambda: count(FINDINGS, rule(119978), {"term": {"process.executable": "/usr/bin/base64"}}),
+    "worker   119979 file with the address of the user": lambda: count(FINDINGS, rule(119979), path(SCRIPT)),
     "offense  of the address": lambda: count(FINDINGS, rule(119901, 119902, 119903), ip),
     "monitor  wazuh-critical-alerts": lambda: alert("wazuh-critical-alerts"),
     "monitor  wazuh-offenses": lambda: alert("wazuh-offenses"),

@@ -188,6 +188,9 @@ def dashboard(oid, title, rows, time_from="now-24h", refresh=False):
 def build():
     out = {}
     A, T = (AGENT, 10, "Server"), (TITLE, 3, "Finding")
+    # commands and files with the address their user logged in from; the same panel on three boards
+    who = search("who-from", "Commands and files with the source IP of the login (119978 certain, 119979 candidate)", rid(119978, 119979),
+                 [AGENT, IP, USER, TITLE, LINE, "file.path"])
 
     # SOC Overview: the home screen (docker-compose.yml, defaultRoute). One number per area, live lists below; the
     # links on top open the board of that area
@@ -234,6 +237,7 @@ def build():
         [(search("tri-what", "Triage 2. What happened (critical: who, from where, what)", f"{TOP} AND NOT {OFFENSE}", [AGENT, IP, DST, USER, LEVEL, TITLE]), 48)],
         [(table("tri-by-ip", "Triage 3a. Source IPs (click to filter)", [(IP, 15, "Source IP"), (TITLE, 5, "Finding")], LOW), 24),
          (table("tri-by-agent", "Triage 3b. Servers (click to filter)", [(AGENT, 15, "Server"), (TITLE, 5, "Finding")], MEDIUM), 24)],
+        [(who, 48)],
         [(search("tri-everything", "Triage 4. Everything (filter by an IP or server first)", "", everything), 48)]], refresh=True)
 
     # MITRE ATT&CK: which stages of an attack are seen, and where
@@ -242,7 +246,7 @@ def build():
         [(pie("mitre-tactics", "MITRE Tactics", TACTIC), 16),
          (table("mitre-techniques", "MITRE Techniques", [("wazuh.rule.mitre.technique.id", 30, "ID"), (TECHNIQUE, 1, "Technique")]), 16),
          (table("mitre-agent-tactics", "MITRE Tactics per server", [A, (TACTIC, 15, "Tactic")]), 16)],
-        [(search("mitre-events", "MITRE Findings", tac, [AGENT, TACTIC, "wazuh.rule.mitre.technique.id", LEVEL, TITLE]), 48)]])
+        [(search("mitre-events", "MITRE Findings", tac, [AGENT, IP, USER, TACTIC, "wazuh.rule.mitre.technique.id", LEVEL, TITLE]), 48)]])
 
     # Authentication: brute force, spraying, who logs in from where
     out["authentication"] = dashboard("auth-overview", "Authentication", [
@@ -255,6 +259,7 @@ def build():
     ours = [AGENT, LEVEL, TITLE, EXE, LINE, USER]
     out["commands"] = dashboard("cmd-overview", "Commands (auditd)", [
         [(search("cmd-project", "Commands Project detections (11995x / 11996x)", rid(11995, 11996), ours), 48)],
+        [(who, 48)],
         [(table("cmd-programs", "Commands Programs per server", [A, (EXE, 20, "Program")], COMMAND, EVENTS), 24),
          (table("cmd-users", "Commands by user (login user / runs as)", [(USER, 10, "Login user"), ("user.effective.name", 10, "Runs as"), (AGENT, 5, "Server")],
                 COMMAND, EVENTS), 24)],
@@ -265,6 +270,7 @@ def build():
     out["fim"] = dashboard("fim-overview", "File integrity (FIM)", [
         [(pie("fim-events", "FIM Event types", "event.action", FIM, EVENTS), 16),
          (table("fim-paths", "FIM Changed paths", [("file.path", 30, "Path"), (AGENT, 5, "Server")], FIM, EVENTS), 32)],
+        [(who, 48)],
         [(search("fim-list", "FIM Events", FIM, [AGENT, "event.action", "file.path", USER, "user.effective.name", EXE, "file.hash.sha256"], EVENTS), 48)]])
 
     # SCA / CIS hardening: the current state

@@ -14,7 +14,7 @@ turns them into findings, so they look like every other alert. The logic of the 
 State: /data/worker.db (worker-data/ on the host). Every result has a fixed ID made from what it is about, and is
 remembered in `sent`: a restart, or a crash between writing and committing, repeats no alert.
 """
-import hashlib, json, os, re, signal, sqlite3, sys, time, traceback
+import hashlib, ipaddress, json, os, re, signal, sqlite3, sys, time, traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,7 +79,8 @@ def db_open(path):
       CREATE TABLE IF NOT EXISTS sent(id PRIMARY KEY, ts) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS agents(name PRIMARY KEY, doc);
       -- what happened, one row per event. kind: login, fail, attack (web), cmd / file (by the web server
-      -- user), recon. done: 0 not judged yet, 1 judged, 2 used up by an alert (recon)
+      -- user), recon, session (audit session: user = auid, what = its number, ip NULL = not remote), suspect (an alert
+      -- on a command or file whose source address is looked for). done: 0 not judged yet, 1 judged, 2 used up by an alert (recon)
       CREATE TABLE IF NOT EXISTS act(id, kind, ts, agent, ip, user, what, extra, done, PRIMARY KEY(id, kind)) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS act_ip ON act(ip, kind, ts);
       CREATE INDEX IF NOT EXISTS act_user ON act(user, kind, ts);
@@ -185,6 +186,38 @@ def collect_logins(db):
                         g(s, "user.name", "?"), None, None, done))
 
 
+AUDIT = {k: re.compile(p) for k, p in {     # of the raw record: the decoder keeps no session number
+    "ts": r"msg=audit\((\d+\.\d+):", "auid": r"\bauid=(\d+)", "ses": r"\bses=(\d+)", "exe": r'\bexe="([^"]+)"',
+    "addr": r"\baddr=([0-9A-Fa-f.:]+)", "res": r"\bres=(\w+)"}.items()}
+NO_SESSION = "4294967295"
+SAME_SESSION = re.compile(r"/(sudo|su|runuser|pkexec|doas)$")     # they open a PAM session inside the audit session of the login
+
+
+def audit(raw):
+    """{ts, auid, ses, exe, addr, res} of a raw audit record, None where it has none."""
+    return {k: m[1] if (m := r.search(raw or "")) else None for k, r in AUDIT.items()}
+
+
+def address(s):
+    try:
+        return str(ipaddress.ip_address(s or ""))
+    except ValueError:
+        return None
+
+
+def collect_sessions(db):
+    """Audit sessions and where they came from. Local ones (cron, console) too, without an address: the numbers start
+    again at every boot, so the newest session with a number is the one that counts."""
+    start = cursor(db, "sessions", 10 * MINUTE, FIRST)
+    for h in fetch(EVENTS, [since(start), {"term": {"wazuh.integration.name": "auditd"}},
+                            {"terms": {"event.code": ["USER_START", "USER_LOGIN"]}}], ["@timestamp", "event.original", "wazuh"]):
+        s = h["_source"]
+        a = audit(g(s, "event.original"))
+        if a["res"] == "success" and a["ses"] not in (None, NO_SESSION) and not SAME_SESSION.search(a["exe"] or ""):
+            new(db, "act", (h["_id"], "session", float(a["ts"] or ts(s["@timestamp"])), remember_agent(db, s), address(a["addr"]),
+                            a["auid"], a["ses"], None, 1))
+
+
 CMD_RULES = set(webshell.CMD_RULES)
 POSTURE = {"wazuh-sca", "wazuh-vd", "wazuh-rootcheck", "wazuh-it-hygiene", "proje-image"}   # scans, not activity
 
@@ -243,12 +276,12 @@ PERSISTS = re.compile(r"(>|\b(tee|cp|mv|install|ln|rsync|touch|truncate|dd|vim?|
 def collect_findings(db):
     """New findings -> act (web attacks, web server user's commands and files, recon) and the offense score."""
     start = cursor(db, "findings", HOUR, HOUR)
-    events, own = {}, None
+    events, suspects, own = {}, {}, None
     for h in fetch(FINDINGS, [since(start), {"bool": {"should": [
             {"terms": {"wazuh.rule.level": ["low", "medium", "high", "critical"]}},
             {"term": {"wazuh.rule.tags": "wazuh4.r119959"}}]}}],
             ["@timestamp", "event.start", "source.ip", "destination.ip", "user", "process.executable", "process.command_line", "file.path",
-             "http.response.status_code", "wazuh"]):
+             "http.response.status_code", "event.original", "wazuh"]):
         s = h["_source"]
         t = ts(s["@timestamp"])
         if not new(db, "seen", (h["_id"], t)):
@@ -275,6 +308,13 @@ def collect_findings(db):
             rank = (a["rule"]["level"], bool(code))
             if eid not in events or rank > events[eid][2]:
                 events[eid] = (t, a, rank)
+                if g(s, "wazuh.integration.name") in ("auditd", "wazuh-fim") and g(s, "user.name") and not ip:
+                    raw = audit(g(s, "event.original"))
+                    suspects[eid] = (eid, "suspect", float(raw["ts"] or when), agent, None, s["user"]["name"], json.dumps(
+                        {"title": s["wazuh"]["rule"]["title"], "level": s["wazuh"]["rule"]["level"], "ses": raw["ses"],
+                         "auid": raw["auid"], "exe": exe, "line": line, "path": g(s, "file.path")}), None, 0)
+    for row in suspects.values():
+        new(db, "act", row)
     score = SimpleNamespace(execute=db.execute, commit=lambda: None)   # run() commits, after the results are written
     for t, a, _ in sorted(events.values(), key=lambda e: e[0]):
         for ev in offense.process(a, score, t):
@@ -423,6 +463,33 @@ def judge_commands(db):
                  at=datetime.fromisoformat(w["request_time"]).timestamp(), ip=ip, detail=w,
                  fields=what | {"url": {"original": w["url"]}})
     db.executemany("UPDATE act SET done=1 WHERE id=? AND kind=?", [(r[0], r[1]) for r in todo])
+
+
+def judge_suspects(db):
+    """The address behind an alert on a command or file: neither record has one, the login has it. 119978: a command
+    carries the number of its login session (sudo keeps it), that is certain. 119979: a file change has only the login
+    user, so all addresses that user came from in the day before are candidates, the last one first."""
+    for eid, _, t, agent, _, user, what, _ in rows(db, "done=0 AND kind='suspect' AND ts<=? ORDER BY ts", time.time() - LAG):
+        db.execute("UPDATE act SET done=1 WHERE id=? AND kind='suspect'", (eid,))
+        w = json.loads(what)
+        if w["ses"] == NO_SESSION:
+            continue
+        fields = {k: v for k, v in (("process", {a: b for a, b in (("executable", w["exe"]), ("command_line", w["line"])) if b}),
+                                    ("file", {"path": w["path"]} if w["path"] else None)) if v}
+        out = lambda code, ip, how, **more: emit(db, code, eid, f"{w['title']} ({how})", agent, at=t, ip=ip, user=user, fields=fields,
+                                                 detail={"alert": w["title"], "level": w["level"], "event": eid} | more)
+        session = w["ses"] and rows(db, "kind='session' AND agent=? AND what=? AND user=? AND ts<=? ORDER BY ts DESC LIMIT 1",
+                                    agent, w["ses"], w["auid"], t + 1)
+        if session:
+            if ip := session[0][4]:     # else cron or the console: nobody came from anywhere
+                out("119978", ip, f"session {w['ses']}, login {iso(session[0][2])[:16]} UTC", session=w["ses"])
+            continue
+        # a login has the time it arrived, a few seconds after it happened
+        came = list(dict.fromkeys(r[4] for r in rows(db, "kind='login' AND agent=? AND user=? AND ts BETWEEN ? AND ? ORDER BY ts DESC",
+                                                     agent, user, t - DAY, t + 30)))
+        if came:
+            also = f", also from {', '.join(came[1:6])}" if came[1:] else ""
+            out("119979", came[0], f"last login of {user} in the day before{also}", candidates=came)
 
 
 # --- network ---------------------------------------------------------------------------------
@@ -644,8 +711,9 @@ def cleanup(db):
 
 
 JOBS = {   # in this order
-    "logins": (MINUTE, collect_logins), "findings": (MINUTE, collect_findings),
+    "logins": (MINUTE, collect_logins), "sessions": (MINUTE, collect_sessions), "findings": (MINUTE, collect_findings),
     "judge-logins": (MINUTE, judge_logins), "judge-commands": (MINUTE, judge_commands),
+    "judge-suspects": (MINUTE, judge_suspects),
     "network": (2 * MINUTE, network), "volume": (5 * MINUTE, volume), "health": (10 * MINUTE, health), "canary": (HOUR, canary),
     "kev": (6 * HOUR, kev_check), "blocklist": (6 * HOUR, blocklist), "cleanup": (DAY, cleanup),
     "retention": (HOUR, retention),
@@ -827,6 +895,40 @@ def selftest():
     docs = {o["event"]["code"]: o for o in out}
     assert docs["119966"]["process"]["command_line"] == "id" and docs["119966"]["source"]["ip"] == "192.0.2.50", docs
     assert docs["119968"]["file"]["path"] == "/var/www/s.php" and took() and go("judge-commands") == []
+
+    # who was behind a command: its session, also when the same user is logged in from two places; sudo's own PAM session
+    # changes nothing, cron and a daemon have no address, and after a reboot the newest session with the number counts
+    def session(t, ses, addr, exe="/usr/sbin/sshd", res="success", auid=1000):
+        return {"_id": f"s{next(n)}", "_source": {"@timestamp": iso(t), "wazuh": {"agent": {"id": "1", "name": "web01"}}, "event": {
+            "original": f"type=USER_START msg=audit({t:.3f}:7): pid=9 uid=0 auid={auid} ses={ses} subj=unconfined msg='op=PAM:session_open "
+                        f"grantors=pam_unix acct=\"murat\" exe=\"{exe}\" hostname={addr} addr={addr} terminal=ssh res={res}'"}}}
+
+    def did(t, ses, auid=1000, user="murat", code="119950", level="medium"):
+        f = finding(t, code, level, process={"executable": "/usr/bin/base64", "command_line": "base64 -d x"}, user={"name": user})
+        f["_source"]["event"]["original"] = f"type=SYSCALL msg=audit({t:.3f}:8): pid=9 auid={auid} uid=0 ses={ses} exe=\"/usr/bin/base64\""
+        return f
+    late = old - 50
+    source[EVENTS] = [session(late - 500, 42, "192.0.2.1"), session(late - 90, 42, "192.0.2.60"), session(late - 80, 43, "192.0.2.61"),
+                      session(late - 70, 42, "?", "/usr/bin/sudo"), session(late - 60, 44, "?", "/usr/sbin/cron"),
+                      session(late - 60, 43, "192.0.2.62", res="failed")]
+    run(db, "sessions")
+    who = lambda *docs: (source.update({FINDINGS: list(docs)}), run(db, "findings"), out.clear(), run(db, "judge-suspects"),
+                         [(o["event"]["code"], o["source"]["ip"]) for o in out], out.clear())[4]
+    assert who(did(late, 42), did(late, 43), did(late, 44), did(late, NO_SESSION), did(late, 42, level="low")) == [
+        ("119978", "192.0.2.60"), ("119978", "192.0.2.61")] and who() == []
+    # a file change (or a session never seen) has only the user: candidates, the last first; a user who never came has none
+    source[EVENTS] = [login(late - 40, "192.0.2.70", "ayse"), login(late - 30, "192.0.2.71", "ayse"), login(late - 20, "192.0.2.72", "ayse", "db02")]
+    run(db, "logins")
+    changed = lambda user, **more: finding(late, "119931", "high", integration="wazuh-fim", file={"path": "/root/.ssh/authorized_keys"},
+                                           **({"user": {"name": user}} if user else {}), **more)
+    source[FINDINGS] = [changed("ayse"), changed("nobody"), changed(None)]
+    run(db, "findings")
+    out.clear()
+    run(db, "judge-suspects")
+    assert [(o["event"]["code"], o["source"]["ip"], o["file"]["path"]) for o in out] == [("119979", "192.0.2.71", "/root/.ssh/authorized_keys")]
+    assert "also from 192.0.2.70" in out[0]["event"]["reason"] and took()
+    assert who(did(late, 99, user="ayse")) == [("119979", "192.0.2.71")]
+    assert [address(x) for x in ("192.0.2.1", "::1", "?", "", None, "1.2.3")] == ["192.0.2.1", "::1", None, None, None, None]
 
     # the answer to an attack comes from our server: the attacker is the other side; a scan by our server is its own
     ours = {"10.0.0.5": {("web01", "web01")}}

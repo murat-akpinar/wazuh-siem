@@ -90,6 +90,11 @@ sudo bash agent-setup/suricata/install.sh <interface>      # image, rules (ET Op
 
 They count for the offense of the address on the other side, also when our server is the source of the packet. Except `ET SCAN Potential SSH Scan`: it only counts connections to port 22, an admin's own too, so it stays a finding but is no sign of an attacker (119914) and scores nothing. A server whose Suricata goes silent raises 119917.
 
+### Source IP of commands and file changes
+| ID | Level | What |
+|---|---|---|
+| 119978 / 119979 | low | The source IP behind a medium+ alert on a command or file, which carries none itself. 119978: from the audit session of the command, certain, also after `sudo`. 119979: candidate, the addresses that user logged in from in the day before (file changes have no session number). Needs auditd / whodata; nothing for cron and services |
+
 ### Container images (Trivy)
 `agent-setup/trivy-scan` scans the images of the running containers every night and writes one line per HIGH/CRITICAL CVE, already compared with CISA KEV; the Wazuh agent of that server sends them. On each Docker host (needs [Trivy](https://trivy.dev/latest/getting-started/installation/)):
 ```sh
