@@ -6,3 +6,4 @@
 {"trivy": {"image": "nginx:1.25", "container": "web", "cve": "CVE-2023-44487", "severity": "MEDIUM", "pkg": "curl", "installed": "7.88.1", "fixed": "", "cvss": 5.3, "class": "os-pkgs", "target": "nginx:1.25", "title": "in KEV, but below HIGH", "kev": "yes", "ransomware": "Unknown"}}
 {"trivy": {"image": "nginx:1.25", "severity": "CRITICAL", "kev": "no"}}
 {"trivy": {"image": "registry.local:5000/app:latest", "container": "app", "error": "FATAL Fatal error: write /var/cache/trivy: no space left on device"}}
+{"trivy": {"scan": "2 images, 7 findings, 1 failed"}}

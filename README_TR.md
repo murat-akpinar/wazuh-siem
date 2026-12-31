@@ -116,6 +116,7 @@ Sonra `/var/ossec/etc/ossec.conf`'a şunu ekle ve ajanı yeniden başlat (4.14't
 | 119991 / 119992 | high / low | Container imajında kritik / yüksek CVE |
 | 119993 | high | CVE CISA KEV'de (üsttekilerin yerine çıkar) |
 | 119994 | high | Container imajı taranamadı: CVE'leri sıfır değil, bilinmiyor |
+| 119916 | high | 30 saattir tarama yok ya da sunucuda Docker çalışıyor ama hiç taranmamış (`trivy-scan` bulgu olmasa da her çalışmayı bir satırla bitirir) |
 
 Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür; 119991, 4.14'teki gibi `wazuh-critical-alerts`'i tetiklemez. Düzelten sürüm `event.reason`'da, "fidye yazılımı kullanıyor" bilgisi `vulnerability.category`'de. İmaj yenilenene kadar her bulgu her gün yeniden gelir.
 
@@ -128,7 +129,7 @@ Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür
 - Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
 - 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
 - Ağ: yalnız TCP taraması (UDP imzalara kalır), çok makinede tek port denemesi sayılmaz. Şifreli trafiğin içeriği görülmez. `install.sh` henüz gerçek sunucuda çalıştırılmadı; compose dosyası, kural güncellemesi ve döndürme Docker lab'ında denendi (2026-12-30).
-- Container imajları: `trivy-scan` KEV listesini (CISA'nın GitHub kopyası) indiremezse bunu stderr'e yazar ve hiçbir şeyi işaretlemez: o gün 119993 çıkmaz, CVE 119991 ya da 119992 olarak gelir. 4.14 `Vulnerabilities` panosunun dört imaj paneli taşınmadı. 5.0'dan henüz gerçek bir tarama geçmedi, yalnız örnek satırlar (2026-12-30).
+- Container imajları: `trivy-scan` KEV listesini (CISA'nın GitHub kopyası) indiremezse bunu stderr'e yazar ve hiçbir şeyi işaretlemez: o gün 119993 çıkmaz, CVE 119991 ya da 119992 olarak gelir. 4.14 `Vulnerabilities` panosunun dört imaj paneli taşınmadı.
 - Taşınmadı: VirusTotal.
 - Stok kurallar tek tek düzenlenemez, kapatılamaz. "Sudo command targeting a persistence path" yalnızca `/etc/cron.d` okuyan uzun bir `bash -c` satırında da çıkar; offense puanı bunları saymaz, finding görünmeye devam eder.
 

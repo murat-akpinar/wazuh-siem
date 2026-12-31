@@ -100,6 +100,7 @@
 - A search or count that not every shard answered is an error, not a short result (just after an indexer restart the worker skipped the logins it could not read)
 - Quarantine reports 119942 when the move itself fails (chattr +i, full or read-only disk), before it stopped without a log line
 - An image Trivy cannot scan raises 119994 and trivy-scan exits 1, before it looked like an image without CVEs
+- Health check sees what never reported: no Trivy scan for 30 h or never on a Docker host, an agent without any CVE (119916), auditd or Suricata silent for more than 24 h (119917)
 
 ### 📚 Documentation
 

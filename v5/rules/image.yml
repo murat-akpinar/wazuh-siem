@@ -57,6 +57,23 @@ decoders:
           - container.image.name: $_json.trivy.image
           - container.name: $_json.trivy.container
 
+  - name: decoder/trivy-done/0
+    metadata:
+      title: Trivy scan finished
+      description: The last line of every run, also of one without findings. Its absence is judged by worker.py (119916).
+    parents: [decoder/proje-core/0]
+    check: >-
+      regex_match($event.original, '^[{]"trivy": ?[{]"scan": ?"[^"]')
+    normalize:
+      - map:
+          - _json: parse_json($event.original)
+          - event.kind: event
+          - event.category: array_append(vulnerability)
+          - event.type: array_append(info)
+          - event.dataset: trivy
+          - event.outcome: success
+          - event.reason: $_json.trivy.scan
+
 rules:
   # one finding per line as in 4.x: a CVE in the KEV list is 119993 only
   - metadata:

@@ -2,7 +2,8 @@
 """Scan the images of running Docker containers with Trivy and append one JSON line per
 HIGH/CRITICAL finding to /var/log/trivy/findings.json (read by the Wazuh agent, rules
 119990-119999). Findings in CISA KEV are flagged here, so the manager needs no list. An image that
-could not be scanned gets a line with "error" instead (119994), and the exit code is 1.
+could not be scanned gets a line with "error" instead (119994), and the exit code is 1. The last
+line, "scan", says that it ran: without one for 30 hours the worker raises 119916.
 Stdlib only. Run as root (Docker socket), daily from cron:
   install -m 755 trivy-scan /usr/local/sbin/
   echo '30 3 * * * root /usr/local/sbin/trivy-scan' > /etc/cron.d/trivy-scan
@@ -96,7 +97,9 @@ def selftest():
             os.unlink(OUT)
         code = main()
         with open(OUT) as f:
-            return code, [json.loads(line)["trivy"] for line in f]
+            *lines, last = [json.loads(line)["trivy"] for line in f]
+        assert list(last) == ["scan"], last
+        return code, lines
     two = "printf 'bad:1\\tdb\\ngood:1\\tweb\\n'"
     good = f"cat <<'EOF'\n{json.dumps(report)}\nEOF\n"
     os.environ["PATH"] = d + os.pathsep + path
@@ -147,6 +150,7 @@ def main():
             for ev in findings(report, names, kev):
                 f.write(json.dumps(ev) + "\n")
                 n += 1
+        f.write(json.dumps({"trivy": {"scan": f"{len(images)} images, {n} findings, {failed} failed"}}) + "\n")
     print(f"trivy-scan: {n} findings, {failed} failed")
     return 1 if failed else 0
 

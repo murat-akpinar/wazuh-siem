@@ -116,6 +116,7 @@ Then add this to `/var/ossec/etc/ossec.conf` and restart the agent (the shared `
 | 119991 / 119992 | high / low | Critical / high CVE in a container image |
 | 119993 | high | The CVE is in CISA KEV (instead of the two above) |
 | 119994 | high | A container image could not be scanned: its CVEs are unknown, not zero |
+| 119916 | high | No scan for 30 hours, or a server runs Docker and was never scanned (`trivy-scan` ends every run with a line, also without findings) |
 
 They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`; 119991 does not raise `wazuh-critical-alerts`, as in 4.14. The version that repairs it is in `event.reason`, "used by ransomware" in `vulnerability.category`. Every finding comes again each day until the image is replaced.
 
@@ -128,7 +129,7 @@ They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`
 - FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".
 - Network: TCP scans only (UDP is left to the signatures), and not one port tried on many hosts. The content of encrypted traffic is not seen. `install.sh` has not been run on a real server yet; its compose file, rule update and rotation were tested in a Docker lab (2026-12-30).
-- Container images: when `trivy-scan` cannot download the KEV list (CISA's copy on GitHub) it says so on stderr and flags nothing: no 119993 that day, the CVE comes as 119991 or 119992. The four image panels of the 4.14 `Vulnerabilities` board were not ported. No real scan has gone through 5.0 yet, only sample lines (2026-12-30).
+- Container images: when `trivy-scan` cannot download the KEV list (CISA's copy on GitHub) it says so on stderr and flags nothing: no 119993 that day, the CVE comes as 119991 or 119992. The four image panels of the 4.14 `Vulnerabilities` board were not ported.
 - Not ported: VirusTotal. Known hashes are caught by the project list (119940) only.
 - Stock rules cannot be edited or switched off one by one. "Sudo command targeting a persistence path" also fires on a long `bash -c` line that only reads `/etc/cron.d`; the offense score ignores those, the finding stays.
 

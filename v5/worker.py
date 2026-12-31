@@ -630,39 +630,61 @@ def kev_check(db):
 
 
 # --- health ----------------------------------------------------------------------------------
-def fail(db, check, detail, key):
-    emit(db, "119916", f"{check}|{key}", f"{check}: {detail}", MANAGER["name"], detail={"check": check})
+def fail(db, check, detail, key, agent=MANAGER["name"]):
+    emit(db, "119916", f"{check}|{key}", f"{check}: {detail}", agent, detail={"check": check})
 
 
 def health(db):
     """One alert per outage: the key is when the last sign of life came."""
     now = time.time()
-    a = aggregate(EVENTS, [since(now - DAY)], {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}, "aggs": {
-        "last": {"max": {"field": "@timestamp"}},
-        **{n: {"filter": {"term": {"wazuh.integration.name": n}}, "aggs": {"last": {"max": {"field": "@timestamp"}}}}
-           for n in ("auditd", "suricata")}}}},
+    by_agent = lambda aggs=None: {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}} | ({"aggs": aggs} if aggs else {})}
+    last_event = {"last": {"max": {"field": "@timestamp"}}}
+    a = aggregate(EVENTS, [since(now - DAY)], by_agent(last_event | {
+        n: {"filter": {"term": {"wazuh.integration.name": n}}, "aggs": last_event} for n in ("auditd", "suricata", "proje-image")}),
         [{"term": {"wazuh.integration.name": "proje-worker"}}])
+    # agent -> source ("" = any) -> last event. Remembered: what is silent for longer than the day read here is not in it
+    seen = json.loads(get(db, "health:seen", "{}"))
     for b in a.get("a", {}).get("buckets", []):
-        last = b["last"]["value"] / 1000
-        if last < now - HOUR:
+        for name in ("", "auditd", "suricata", "proje-image"):
+            if last := (b[name] if name else b)["last"]["value"]:
+                seen.setdefault(b["key"], {})[name] = last / 1000
+    seen = {agent: last for agent, last in seen.items() if last[""] > now - KEEP}
+    put(db, "health:seen", json.dumps(seen))
+    alive = {agent for agent, last in seen.items() if last[""] >= now - HOUR}
+    for agent, last in seen.items():
+        if agent not in alive:
             # ponytail: an agent removed on purpose gives one of these
-            emit(db, "119964", f"{b['key']}|{int(last)}", f"no events from {b['key']} since {iso(last)[:16]} (agent stopped, "
-                 "killed or cut off?)", b["key"], at=last)
+            emit(db, "119964", f"{agent}|{int(last[''])}", f"no events from {agent} since {iso(last[''])[:16]} (agent stopped, "
+                 "killed or cut off?)", agent, at=last[""])
             continue
+        # ponytail: a source removed on purpose gives one a month (`sent` is kept for KEEP)
         for name, key, why in (("auditd", "", "auditd stopped, suspended on a full disk, or rules removed?"),
                                ("suricata", "suricata|", "container stopped, or the wrong interface?")):
-            quiet = (b[name]["last"]["value"] or 0) / 1000
+            quiet = last.get(name)
             if quiet and quiet < now - HOUR:
-                emit(db, "119917", f"{key}{b['key']}|{int(quiet)}", f"no {name} events from {b['key']} since {iso(quiet)[:16]}, "
-                     f"other logs still arrive ({why})", b["key"], at=quiet)
+                emit(db, "119917", f"{key}{agent}|{int(quiet)}", f"no {name} events from {agent} since {iso(quiet)[:16]}, "
+                     f"other logs still arrive ({why})", agent, at=quiet)
+    names = lambda index, *filters: {b["key"] for b in aggregate(index, list(filters), by_agent()).get("a", {}).get("buckets", [])}
+    # trivy-scan runs once a day and writes a line even when it finds nothing
+    docker = names("wazuh-states-inventory-processes", {"term": {"process.name": "dockerd"}})
+    for agent in sorted(alive):
+        scan = seen[agent].get("proje-image")
+        if scan and scan < now - 30 * HOUR:
+            fail(db, "trivy", f"no image scan on {agent} since {iso(scan)[:16]} (cron, trivy-scan or its log gone?)", f"{agent}|{int(scan)}", agent)
+        elif not scan and agent in docker:
+            fail(db, "trivy", f"{agent} runs Docker, but its images were never scanned (agent-setup/trivy-scan not installed?)", f"{agent}|never", agent)
+    # ponytail: an agent that really has no CVE is reported too; a distribution always has some that are not fixed
+    blind = alive - names("wazuh-states-vulnerabilities")
+    for agent in sorted(blind & set(json.loads(get(db, "health:blind", "[]")))):   # twice in a row: a new agent is scanned within minutes
+        fail(db, "vulnerabilities", f"no CVE of {agent} in the indexer: not scanned, or no package inventory; 119970-119972 are blind "
+             "there", f"{agent}|{int(now // DAY)}", agent)
+    put(db, "health:blind", json.dumps(sorted(blind)))
     ok = db.execute("PRAGMA quick_check").fetchone()[0]
     if ok != "ok":
         fail(db, "worker_db", ok, int(now // DAY))
     for f in (content.HERE / "lists/cache").glob("*"):
         if f.stat().st_mtime < now - 3 * DAY:
             fail(db, "blocklist", f"feed {f.name} not downloaded since {iso(f.stat().st_mtime)[:16]}", f"{f.name}|{int(now // DAY)}")
-    if not api("GET", "/wazuh-states-vulnerabilities/_count")["count"]:
-        fail(db, "vulnerabilities", "no CVE of any agent in the indexer: the scan has not run, 119970-119972 are blind", int(now // DAY))
     free = min(int(n["disk.avail"]) for n in api("GET", "/_cat/allocation?format=json&bytes=mb") if n.get("disk.avail"))
     if free < 6000:
         fail(db, "disk", f"{free} MB free; below 3000 disk-guard.sh stops the stack", int(now // DAY))
@@ -969,7 +991,41 @@ def selftest():
     aggregate = lambda index, filters, aggs: {"a": {"buckets": [{"key": k[:3], "n": {"value": k[3]}} for k in tried] if "aggs" in aggs["a"]
                                                     else [{"key": k, "doc_count": 1} for k in flows]}}
     assert go("network") == ["119974", "119975", "119976", "119977"] and go("network") == []
-    aggregate = real
+
+    # health: what is silent for longer than the day that is read, was never there, or never scanned is not healthy
+    global api
+    real_api, HERE, content.HERE = api, content.HERE, d
+    api = lambda method, path, body=None: [{"disk.avail": "99999"}] if "allocation" in path else [{"end_epoch": str(int(now)), "status": "SUCCESS"}]
+    events, dockers, scanned = {}, {"web01"}, {"web01", "db01"}
+    keys = lambda names: {"a": {"buckets": [{"key": k} for k in names]}}
+    last = lambda hours: {"last": {"value": None if hours is None else (now - hours * HOUR) * 1000}}
+    def aggregate(index, filters, aggs, must_not=()):
+        return keys(dockers) if "processes" in index else keys(scanned) if "vulnerabilities" in index else {"a": {"buckets": [
+            {"key": a, **last(h[0]), "auditd": last(h[1]), "suricata": last(None), "proje-image": last(h[2])} for a, h in events.items()]}}
+    def health_(**e):
+        events.clear()
+        events.update(e)
+        assert run(db, "health")
+        got = [(o["event"]["code"], o["wazuh"]["agent"]["name"], o["event"]["reason"].split(":")[0] if o["event"]["code"] == "119916" else "") for o in out]
+        out.clear()
+        return got
+    assert health_(web01=(0, 0, 20), db01=(0, None, None)) == []
+    state = json.loads(get(db, "health:seen"))
+    state["web01"] |= {"auditd": now - 30 * HOUR, "proje-image": now - 31 * HOUR}      # both older than the day, the agent is alive
+    put(db, "health:seen", json.dumps(state))
+    silent = health_(web01=(0, None, None), db01=(0, None, None))
+    assert silent == [("119917", "web01", ""), ("119916", "web01", "trivy")], silent
+    assert health_(web01=(0, None, None), db01=(0, None, None)) == []                    # one per outage
+    dockers.add("db01")
+    assert health_(web01=(0, 0, 1), db01=(0, None, None)) == [("119916", "db01", "trivy")]
+    scanned.discard("db01")
+    assert health_(web01=(0, 0, 1), db01=(0, None, None)) == []                          # may be new
+    assert health_(web01=(0, 0, 1), db01=(0, None, None)) == [("119916", "db01", "vulnerabilities")]
+    state = json.loads(get(db, "health:seen"))
+    state["db01"][""] = now - 26 * HOUR
+    put(db, "health:seen", json.dumps(state))
+    assert health_(web01=(0, 0, 1)) == [("119964", "db01", "")] and health_(web01=(0, 0, 1)) == []
+    aggregate, api, content.HERE = real, real_api, HERE
 
     quiet = [5] * MIN_SLOTS
     assert [unusual_volume(v, quiet, 10) for v in (14, 15, 30)] == [0, 1, 2]
