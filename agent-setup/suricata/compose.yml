@@ -26,10 +26,11 @@ services:
       - ./wazuh.yaml:/wazuh.yaml:ro
       - ${SURICATA_LOG:-/var/log/suricata}:/var/log/suricata
 
-  # Emerging Threats Open, about 54000 rules; again every night (install.sh)
+  # Emerging Threats Open, about 54000 rules; again every night (update-rules.sh). Without --fail a failed download
+  # exits 0, on an empty volume with the 394 rules of the image
   rules:
     <<: *image
-    entrypoint: [suricata-update, --no-test, --no-reload]
+    entrypoint: [suricata-update, --no-test, --no-reload, --fail]
     volumes: [rules:/var/lib/suricata]
 
 volumes:

@@ -652,14 +652,16 @@ def health(db):
     by_agent = lambda aggs=None: {"a": {"terms": {"field": "wazuh.agent.name", "size": 1000}} | ({"aggs": aggs} if aggs else {})}
     last_event = {"last": {"max": {"field": "@timestamp"}}}
     a = aggregate(EVENTS, [since(now - DAY)], by_agent(last_event | {
-        n: {"filter": {"term": {"wazuh.integration.name": n}}, "aggs": last_event} for n in ("auditd", "suricata", "proje-image")}),
+        n: {"filter": {"term": {"wazuh.integration.name": n}}, "aggs": last_event} for n in ("auditd", "suricata", "proje-image", "proje-network")}),
         [{"term": {"wazuh.integration.name": "proje-worker"}}])
     # agent -> source ("" = any) -> last event. Remembered: what is silent for longer than the day read here is not in it
     seen = json.loads(get(db, "health:seen", "{}"))
     for b in a.get("a", {}).get("buckets", []):
-        for name in ("", "auditd", "suricata", "proje-image"):
+        for name in ("", "auditd", "suricata", "proje-image", "proje-network"):
             if last := (b[name] if name else b)["last"]["value"]:
                 seen.setdefault(b["key"], {})[name] = last / 1000
+        if "suricata" in seen.get(b["key"], {}):   # never renewed: counted from the first look
+            seen[b["key"]].setdefault("proje-network", now)
     seen = {agent: last for agent, last in seen.items() if last[""] > now - KEEP}
     put(db, "health:seen", json.dumps(seen))
     alive = {agent for agent, last in seen.items() if last[""] >= now - HOUR}
@@ -685,6 +687,11 @@ def health(db):
             fail(db, "trivy", f"no image scan on {agent} since {iso(scan)[:16]} (cron, trivy-scan or its log gone?)", f"{agent}|{int(scan)}", agent)
         elif not scan and agent in docker:
             fail(db, "trivy", f"{agent} runs Docker, but its images were never scanned (agent-setup/trivy-scan not installed?)", f"{agent}|never", agent)
+        # update-rules.sh writes a line only when new rules were downloaded and loaded
+        rules = seen[agent].get("proje-network")
+        if rules and rules < now - 3 * DAY and seen[agent].get("suricata", 0) >= now - HOUR:
+            fail(db, "suricata_rules", f"not renewed on {agent} since {iso(rules)[:16]}, new attacks have no signature there (on it: "
+                 "journalctl -t suricata-rules; nothing there: cron or /opt/suricata/update-rules.sh gone?)", f"{agent}|{int(rules)}", agent)
     # ponytail: an agent that really has no CVE is reported too; a distribution always has some that are not fixed
     blind = alive - names("wazuh-states-vulnerabilities")
     for agent in sorted(blind & set(json.loads(get(db, "health:blind", "[]")))):   # twice in a row: a new agent is scanned within minutes
@@ -1041,7 +1048,8 @@ def selftest():
     last = lambda hours: {"last": {"value": None if hours is None else (now - hours * HOUR) * 1000}}
     def aggregate(index, filters, aggs, must_not=()):
         return keys(dockers) if "processes" in index else keys(scanned) if "vulnerabilities" in index else {"a": {"buckets": [
-            {"key": a, **last(h[0]), "auditd": last(h[1]), "suricata": last(None), "proje-image": last(h[2])} for a, h in events.items()]}}
+            {"key": a, **last(h[0]), "auditd": last(h[1]), "proje-image": last(h[2]),
+             "suricata": last(h[3] if h[3:] else None), "proje-network": last(h[4] if h[4:] else None)} for a, h in events.items()]}}
     def health_(**e):
         events.clear()
         events.update(e)
@@ -1065,6 +1073,15 @@ def selftest():
     state["db01"][""] = now - 26 * HOUR
     put(db, "health:seen", json.dumps(state))
     assert health_(web01=(0, 0, 1)) == [("119964", "db01", "")] and health_(web01=(0, 0, 1)) == []
+    # Suricata rules: the clock starts with its first event, a renewal starts it again, one alert per outage
+    renewed = lambda ago: put(db, "health:seen", json.dumps((s := json.loads(get(db, "health:seen"))) | {"web01": s["web01"] | {"proje-network": now - ago * DAY}}))
+    assert health_(web01=(0, 0, 1, 0)) == []
+    assert json.loads(get(db, "health:seen"))["web01"]["proje-network"] >= now - MINUTE
+    renewed(2.9)
+    assert health_(web01=(0, 0, 1, 0)) == []
+    renewed(3.1)
+    assert health_(web01=(0, 0, 1, 0)) == [("119916", "web01", "suricata_rules")] and health_(web01=(0, 0, 1, 0)) == []
+    assert health_(web01=(0, 0, 1, 0, 2)) == []
     # a feed that never came, or came too long ago, and an old KEV list
     global DATA
     real_data, DATA, cache = DATA, d, d / "lists/cache"

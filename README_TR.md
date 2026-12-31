@@ -88,7 +88,7 @@ sudo bash agent-setup/suricata/install.sh <arayüz>      # imaj, kurallar (ET Op
 | 119975 | medium | Reverse shell, madenci ya da IRC'nin alışılmış portuna bağlanıyor (4444, 1337, 3333…) |
 | 119976 / 119977 | medium / high | 10 dakikada bir adresin 20 ya da daha çok TCP portu denendi: dışarıdan / bizim sunucudan |
 
-Paketin kaynağı bizim sunucumuz olsa da puan karşı taraftaki adresin offense'ine yazılır. Suricata'sı susan sunucu 119917 üretir.
+Paketin kaynağı bizim sunucumuz olsa da puan karşı taraftaki adresin offense'ine yazılır. Suricata'sı susan sunucu 119917, kuralları 3 gündür yenilenmeyen sunucu 119916 üretir (`update-rules.sh`, her gece; nedeni: `journalctl -t suricata-rules`). 2026-12-31'den önceki kurulumda `install.sh` bir kez daha koşulmalı, yoksa 3 gün sonra 119916 gelir.
 
 ### Komut ve dosya alarmlarının kaynak IP'si
 | ID | Seviye | Ne |
@@ -128,7 +128,7 @@ Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür
 - Komutların yaklaşık %1'i parça parça gelir: çekirdek iki sürecin denetim kayıtlarını satır satır karıştırır, ajan yalnız yan yana satırları birleştirir. Program ve argümanı birlikte isteyen kural bunları kaçırır; reverse shell kuralları 119956 ve 119963 argümanlı parçayı da yakalar.
 - Yavaş yazılan dosyanın hash'i dosya daha boşken alınabilir; 119940 onu sonraki taramaya (12 saat) kadar kaçırır. Ajan açılışının ilk saniyelerinde, canlı izleme başlamadan yazılan dosya için de aynısı geçerli.
 - 4.14 ajanları karantina ve engel komutu almaz. LXC'de auditd yok: komut kuralları ve "kim değiştirdi" bilgisi yok.
-- Ağ: yalnız TCP taraması (UDP imzalara kalır), çok makinede tek port denemesi sayılmaz. Şifreli trafiğin içeriği görülmez. `install.sh` henüz gerçek sunucuda çalıştırılmadı; compose dosyası, kural güncellemesi ve döndürme Docker lab'ında denendi (2026-12-30).
+- Ağ: yalnız TCP taraması (UDP imzalara kalır), çok makinede tek port denemesi sayılmaz. Şifreli trafiğin içeriği görülmez.
 - Container imajları: `trivy-scan` KEV listesini (CISA'nın GitHub kopyası) indiremezse bunu stderr'e yazar ve hiçbir şeyi işaretlemez: o gün 119993 çıkmaz, CVE 119991 ya da 119992 olarak gelir. 4.14 `Vulnerabilities` panosunun dört imaj paneli taşınmadı.
 - Taşınmadı: VirusTotal.
 - Stok kurallar tek tek düzenlenemez, kapatılamaz. "Sudo command targeting a persistence path" yalnızca `/etc/cron.d` okuyan uzun bir `bash -c` satırında da çıkar; offense puanı bunları saymaz, finding görünmeye devam eder.

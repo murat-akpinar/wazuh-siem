@@ -3,6 +3,23 @@
 title: proje-network
 category: security
 
+decoders:
+  - name: decoder/suricata-rules/0
+    metadata:
+      title: Suricata rules renewed
+      description: Written by agent-setup/suricata/update-rules.sh after a successful renewal. Its absence is judged by worker.py (119916).
+    parents: [decoder/proje-core/0]
+    check: >-
+      regex_match($event.original, '^[A-Z][a-z]+ +[0-9]+ [0-9:]+ [^ ]+ suricata-rules([[][0-9]+[]])?: rules renewed')
+    normalize:
+      - map:
+          - event.kind: event
+          - event.category: array_append(configuration)
+          - event.type: array_append(change)
+          - event.dataset: suricata-rules
+          - event.outcome: success
+          - event.reason: regex_extract($event.original, ' suricata-rules[^ ]* (rules renewed.*)')
+
 rules:
   # "Output of id command from HTTP server" has the category Potentially Bad Traffic, which the stock rules rate
   # informational. It is the one alert that says the attack worked. The source address is the attacked server here.
