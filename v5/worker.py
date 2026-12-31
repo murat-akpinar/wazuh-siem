@@ -317,8 +317,10 @@ def collect_findings(db):
         exe, line = g(s, "process.executable", ""), g(s, "process.command_line")
         if (g(s, "wazuh.integration.category") == "applications" or g(s, "wazuh.integration.name") == "suricata") and ip and level >= 8 \
                 and not NOISE.match(s["wazuh"]["rule"]["title"]):
-            new(db, "act", (eid, "attack", t, agent, ip, None, s["wazuh"]["rule"]["title"],
-                            g(s, "http.response.status_code"), 1))
+            row = (eid, "attack", t, agent, ip, None, s["wazuh"]["rule"]["title"], g(s, "http.response.status_code"), 1)
+            if not new(db, "act", row):   # our own copy of a request (web-access-timing) has the same event ID and no status
+                db.execute("UPDATE act SET what=?, extra=? WHERE id=? AND kind='attack' AND extra IS NULL AND ? IS NOT NULL",
+                           (row[6], row[7], eid, row[7]))
         if code in CMD_RULES and by_web_user(s):
             new(db, "act", (eid, "cmd", when, agent, None, None, exe, line or "", 0))
         if code == "119930" and by_web_user(s):
@@ -871,6 +873,19 @@ def selftest():
     one = web(old - 300, "119986", tactics=["Discovery"])
     assert findings(one) == []
     assert logins(login(old - 200, "198.51.100.30", "x")) == ["119913", "119914"]
+    # a request from a blocklisted address is decoded twice under one event ID, and our copy (119912) has no status: the
+    # answer of the other one counts in any order, in one batch or two. Without an attack answered 2xx there is no 119913
+    def twins(ip, *more):
+        listed = web(old - 300, "119912", ip=ip, status=None)
+        for f in more:
+            f["_source"]["wazuh"]["event"]["id"] = listed["_source"]["wazuh"]["event"]["id"]
+        return [listed, *more]
+    for i, (status, want) in enumerate(((200, ["119913", "119914"]), (404, ["119914"]), (None, ["119914"]))):
+        for j, order in enumerate((lambda d: [d], lambda d: [d[::-1]], lambda d: [[x] for x in d], lambda d: [[x] for x in d[::-1]])):
+            ip = f"198.51.100.{100 + 10 * i + j}"
+            for batch in order(twins(ip, web(old - 300, "119925", "medium", ip, status=status))):
+                findings(*batch)
+            assert logins(login(old - 200, ip, "x")) == want, (status, j)
     # Suricata's SSH scan signatures count connections, a user's own too: no attacker, no score. Another signature is
     def ids_alert(ip, name):
         f = web(old - 300, None, "medium", ip, status=None)
