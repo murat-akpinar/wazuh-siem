@@ -115,6 +115,7 @@ Then add this to `/var/ossec/etc/ossec.conf` and restart the agent (the shared `
 |---|---|---|
 | 119991 / 119992 | high / low | Critical / high CVE in a container image |
 | 119993 | high | The CVE is in CISA KEV (instead of the two above) |
+| 119994 | high | A container image could not be scanned: its CVEs are unknown, not zero |
 
 They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`; 119991 does not raise `wazuh-critical-alerts`, as in 4.14. The version that repairs it is in `event.reason`, "used by ransomware" in `vulnerability.category`. Every finding comes again each day until the image is replaced.
 

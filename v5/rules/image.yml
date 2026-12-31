@@ -38,6 +38,25 @@ decoders:
         map:
           - vulnerability.category: array_append(ransomware)
 
+  - name: decoder/trivy-error/0
+    metadata:
+      title: Trivy error
+      description: A container image that could not be scanned.
+    parents: [decoder/proje-core/0]
+    check: >-
+      regex_match($event.original, '^[{]"trivy": ?[{].*"error": ?"[^"]')
+    normalize:
+      - map:
+          - _json: parse_json($event.original)
+          - event.kind: event
+          - event.category: array_append(vulnerability)
+          - event.type: array_append(info)
+          - event.dataset: trivy
+          - event.outcome: failure
+          - event.reason: $_json.trivy.error
+          - container.image.name: $_json.trivy.image
+          - container.name: $_json.trivy.container
+
 rules:
   # one finding per line as in 4.x: a CVE in the KEV list is 119993 only
   - metadata:
@@ -68,3 +87,12 @@ rules:
     detection:
       cve: {event.dataset: trivy, vulnerability.severity: [CRITICAL, HIGH], vulnerability.category: cisa-kev}
       condition: cve
+
+  - metadata:
+      title: "Container image {{ container.image.name }} not scanned, its CVEs are unknown: {{ event.reason }}"
+      references: ["wazuh4:119994"]
+    level: high
+    tags: [wazuh4.r119994]
+    detection:
+      scan: {event.dataset: trivy, event.outcome: failure}
+      condition: scan

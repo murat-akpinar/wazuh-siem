@@ -115,6 +115,7 @@ Sonra `/var/ossec/etc/ossec.conf`'a şunu ekle ve ajanı yeniden başlat (4.14't
 |---|---|---|
 | 119991 / 119992 | high / low | Container imajında kritik / yüksek CVE |
 | 119993 | high | CVE CISA KEV'de (üsttekilerin yerine çıkar) |
+| 119994 | high | Container imajı taranamadı: CVE'leri sıfır değil, bilinmiyor |
 
 Offense puanına girmezler. 119993 KEV panellerinde ve `wazuh-kev`'de görünür; 119991, 4.14'teki gibi `wazuh-critical-alerts`'i tetiklemez. Düzelten sürüm `event.reason`'da, "fidye yazılımı kullanıyor" bilgisi `vulnerability.category`'de. İmaj yenilenene kadar her bulgu her gün yeniden gelir.
 

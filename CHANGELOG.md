@@ -99,6 +99,7 @@
 - worker.py: 119979 could name an address that logged in after the file was changed. Login and file change are compared by the time they happened (event.start, FIM event.created), not by their arrival; 119968 pairs a file with its web request by that time too
 - A search or count that not every shard answered is an error, not a short result (just after an indexer restart the worker skipped the logins it could not read)
 - Quarantine reports 119942 when the move itself fails (chattr +i, full or read-only disk), before it stopped without a log line
+- An image Trivy cannot scan raises 119994 and trivy-scan exits 1, before it looked like an image without CVEs
 
 ### 📚 Documentation
 
