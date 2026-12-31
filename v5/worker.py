@@ -80,7 +80,7 @@ def db_open(path):
       CREATE TABLE IF NOT EXISTS agents(name PRIMARY KEY, doc);
       -- what happened, one row per event. kind: login, fail, attack (web), cmd / file (by the web server
       -- user), recon, session (audit session: user = auid, what = its number, ip NULL = not remote), suspect (an alert
-      -- on a command or file whose source address is looked for). done: 0 not judged yet, 1 judged, 2 used up by an alert (recon)
+      -- on a command or file whose source address is looked for). extra of a login: when it happened, ts is when it arrived. done: 0 not judged yet, 1 judged, 2 used up by an alert (recon)
       CREATE TABLE IF NOT EXISTS act(id, kind, ts, agent, ip, user, what, extra, done, PRIMARY KEY(id, kind)) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS act_ip ON act(ip, kind, ts);
       CREATE INDEX IF NOT EXISTS act_user ON act(user, kind, ts);
@@ -168,13 +168,20 @@ def cursor(db, name, overlap, first):
 SSH_FAIL = re.compile(r"^(Failed \S+ for |Connection closed by (authenticating|invalid) user )")
 
 
+def happened(arrived, start):
+    """When a syslog line was written. It names no time zone and is read as UTC: a time after the arrival is one of a host
+    east of it, then only the delay within the quarter of an hour is known (all zones are whole quarters)."""
+    t = ts(start) if start else arrived
+    return t if t <= arrived else arrived - (arrived - t) % 900
+
+
 def collect_logins(db):
     """Remote logins and failed ones. ponytail: sshd only (system-auth), what runs on our hosts."""
     first_run = get(db, "cursor:logins") is None
     start = cursor(db, "logins", 10 * MINUTE, FIRST)
     for h in fetch(EVENTS, [since(start), {"term": {"event.dataset": "system-auth"}}, {"exists": {"field": "source.ip"}},
                             {"terms": {"event.action": ["logged-in", "authentication-failure", "connection-closed"]}}],
-                   ["@timestamp", "event.action", "message", "source.ip", "user.name", "wazuh"]):
+                   ["@timestamp", "event.start", "event.action", "message", "source.ip", "user.name", "wazuh"]):
         s = h["_source"]
         login = s["event"]["action"] == "logged-in"
         if not login and not SSH_FAIL.match(s.get("message", "")):
@@ -183,7 +190,7 @@ def collect_logins(db):
         # the first run only learns from the past, it does not judge it
         done = int(not login or (first_run and t < time.time() - HOUR))
         new(db, "act", (h["_id"], "login" if login else "fail", t, remember_agent(db, s), s["source"]["ip"],
-                        g(s, "user.name", "?"), None, None, done))
+                        g(s, "user.name", "?"), None, happened(t, g(s, "event.start")), done))
 
 
 AUDIT = {k: re.compile(p) for k, p in {     # of the raw record: the decoder keeps no session number
@@ -280,14 +287,15 @@ def collect_findings(db):
     for h in fetch(FINDINGS, [since(start), {"bool": {"should": [
             {"terms": {"wazuh.rule.level": ["low", "medium", "high", "critical"]}},
             {"term": {"wazuh.rule.tags": "wazuh4.r119959"}}]}}],
-            ["@timestamp", "event.start", "source.ip", "destination.ip", "user", "process.executable", "process.command_line", "file.path",
+            ["@timestamp", "event.start", "event.created", "source.ip", "destination.ip", "user", "process.executable", "process.command_line", "file.path",
              "http.response.status_code", "event.original", "wazuh"]):
         s = h["_source"]
         t = ts(s["@timestamp"])
         if not new(db, "seen", (h["_id"], t)):
             continue
         agent, code, level = remember_agent(db, s), code_of(s["wazuh"]["rule"]), LEVELS[s["wazuh"]["rule"]["level"]]
-        when, eid, ip = ts(g(s, "event.start", s["@timestamp"])), g(s, "wazuh.event.id", h["_id"]), g(s, "source.ip")
+        # @timestamp is the arrival; a file change has the time it happened in event.created
+        when, eid, ip = ts(g(s, "event.start") or g(s, "event.created", s["@timestamp"])), g(s, "wazuh.event.id", h["_id"]), g(s, "source.ip")
         if g(s, "destination.ip"):
             own = server_ips() if own is None else own
             ip = peer(s, own)
@@ -484,9 +492,9 @@ def judge_suspects(db):
             if ip := session[0][4]:     # else cron or the console: nobody came from anywhere
                 out("119978", ip, f"session {w['ses']}, login {iso(session[0][2])[:16]} UTC", session=w["ses"])
             continue
-        # a login has the time it arrived, a few seconds after it happened
-        came = list(dict.fromkeys(r[4] for r in rows(db, "kind='login' AND agent=? AND user=? AND ts BETWEEN ? AND ? ORDER BY ts DESC",
-                                                     agent, user, t - DAY, t + 30)))
+        # by the time the login happened (extra), not its arrival: one made after the file change is no candidate
+        came = list(dict.fromkeys(r[4] for r in rows(db, "kind='login' AND agent=? AND user=? AND coalesce(extra, ts) BETWEEN ? AND ? "
+                                                         "ORDER BY coalesce(extra, ts) DESC", agent, user, t - DAY, t)))
         if came:
             also = f", also from {', '.join(came[1:6])}" if came[1:] else ""
             out("119979", came[0], f"last login of {user} in the day before{also}", candidates=came)
@@ -775,8 +783,8 @@ def selftest():
         out.clear()
         return codes
 
-    def login(t, ip, user="murat", agent="web01", action="logged-in", message="Accepted publickey for x"):
-        return {"_id": f"l{next(n)}", "_source": {"@timestamp": iso(t), "event": {"action": action}, "message": message,
+    def login(t, ip, user="murat", agent="web01", action="logged-in", message="Accepted publickey for x", start=None):
+        return {"_id": f"l{next(n)}", "_source": {"@timestamp": iso(t), "event": {"action": action} | ({"start": iso(start)} if start else {}), "message": message,
                 "source": {"ip": ip}, "user": {"name": user}, "wazuh": {"agent": {"id": "1", "name": agent}}}}
 
     def finding(t, code, level, category="system-activity", integration="auditd", tactics=(), eid=None, **more):
@@ -928,6 +936,22 @@ def selftest():
     assert [(o["event"]["code"], o["source"]["ip"], o["file"]["path"]) for o in out] == [("119979", "192.0.2.71", "/root/.ssh/authorized_keys")]
     assert "also from 192.0.2.70" in out[0]["event"]["reason"] and took()
     assert who(did(late, 99, user="ayse")) == [("119979", "192.0.2.71")]
+    # both arrive seconds after they happened, what counts is when they happened: .81 came before the write and arrived after
+    # it, .82 came between the write and its arrival, .83 after both. A host that logs in its own time zone (.91) counts too
+    source[EVENTS] = [login(late - 30, "192.0.2.80", "can", start=late - 35), login(late + 6, "192.0.2.81", "can", start=late - 3),
+                      login(late + 9, "192.0.2.82", "can", start=late + 2), login(late + 14, "192.0.2.83", "can", start=late + 8),
+                      login(late - 30, "192.0.2.90", "ece", start=late - 35 + 3 * HOUR), login(late + 6, "192.0.2.91", "ece", start=late - 3 + 3 * HOUR)]
+    run(db, "logins")
+    def wrote(user):
+        f = changed(user)
+        f["_source"] |= {"@timestamp": iso(late + 4), "event": {"created": iso(late)}}     # FIM has no event.start
+        return f
+    source[FINDINGS] = [wrote("can"), wrote("ece")]
+    run(db, "findings")
+    out.clear()
+    run(db, "judge-suspects")
+    assert [json.loads(o["event"]["original"])["candidates"] for o in out] == [["192.0.2.81", "192.0.2.80"], ["192.0.2.91", "192.0.2.90"]], out
+    assert {o["event"]["start"] for o in out} == {iso(late)} and took()
     assert [address(x) for x in ("192.0.2.1", "::1", "?", "", None, "1.2.3")] == ["192.0.2.1", "::1", None, None, None, None]
 
     # the answer to an attack comes from our server: the attacker is the other side; a scan by our server is its own

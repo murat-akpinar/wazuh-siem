@@ -96,6 +96,7 @@
 - respond.py block claimed success although the agent could not apply the block (no firewall tool, no right to use it): the manager gets no result back, the command now says sent, not confirmed, and what to look for in the agent's active-responses.log. It also refused an agent for up to 10 minutes after its upgrade to 5.0: the version now comes from the manager, not from the metrics index
 - dashboards.py load: network.bytes was stored as text when no Suricata event had arrived yet, the traffic panel of the Network board showed an error
 - worker.py: Suricata's "ET SCAN Potential SSH Scan" (a count of connections to port 22) no longer makes an address an attacker (false 119914 for an admin's ssh) and no longer scores
+- worker.py: 119979 could name an address that logged in after the file was changed. Login and file change are compared by the time they happened (event.start, FIM event.created), not by their arrival; 119968 pairs a file with its web request by that time too
 
 ### 📚 Documentation
 
