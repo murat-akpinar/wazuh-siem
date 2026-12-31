@@ -101,6 +101,7 @@
 - Quarantine reports 119942 when the move itself fails (chattr +i, full or read-only disk), before it stopped without a log line
 - An image Trivy cannot scan raises 119994 and trivy-scan exits 1, before it looked like an image without CVEs
 - Health check sees what never reported: no Trivy scan for 30 h or never on a Docker host, an agent without any CVE (119916), auditd or Suricata silent for more than 24 h (119917)
+- Trivy-scan gives an image 30 minutes instead of Trivy's 5: the Nexus image on a server with one CPU was never finished
 
 ### 📚 Documentation
 

@@ -142,7 +142,8 @@ def main():
         for img, names in images.items():
             try:
                 report = json.loads(subprocess.run(
-                    ["trivy", "image", "--quiet", "--format", "json", "--severity", "HIGH,CRITICAL", img],
+                    # its own limit is 5 minutes: too short for a big Java image on one CPU (Nexus, 2026-12-31)
+                    ["trivy", "image", "--quiet", "--timeout", "30m", "--format", "json", "--severity", "HIGH,CRITICAL", img],
                     capture_output=True, text=True, check=True).stdout)
             except (OSError, subprocess.CalledProcessError, ValueError) as e:
                 error(img, names, e)
