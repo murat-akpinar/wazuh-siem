@@ -15,7 +15,7 @@ rules:
     mitre: {technique: {id: [T1505], name: [Server Software Component]}, subtechnique: {id: [T1505.003], name: ["Server Software Component: Web Shell"]}}
     detection:
       added: {event.dataset: wazuh.fim, event.action: created}
-      script: {file.path|re|i: '(/var/www/|.inetpub.).*\.(php|phtml|jsp|aspx?)$'}
+      script: {file.path|re|i: '(/var/www/|.inetpub.).*\.(php\d?|phtml|phar|jspx?|aspx?|ashx|cgi|pl|py)$'}   # the list of SCRIPT in webshell-source
       # .inetpub. = \inetpub\ (a backslash cannot be written here)
       condition: added and script
 

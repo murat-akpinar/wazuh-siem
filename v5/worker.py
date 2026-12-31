@@ -70,6 +70,20 @@ def aggregate(index, filters, aggs, must_not=()):
     return r.get("aggregations", {})
 
 
+def grouped(index, filters, fields, aggs=None):
+    """[(values, bucket)] for every combination of the fields. Page by page: terms and multi_terms leave out what is over their
+    size without an error, and a port scan of 10,000 ports hid the one connection to a C2 server."""
+    # without the type the second page fails on an index that has no destination.port yet
+    sources = [{f: {"terms": {"field": f} | ({"value_type": "long"} if f.endswith(".port") else {})}} for f in fields]
+    found, after = [], {}
+    while True:
+        a = aggregate(index, filters, {"a": {"composite": {"size": 5000, "sources": sources} | after} | ({"aggs": aggs} if aggs else {})}).get("a", {})
+        found += [([b["key"][f] for f in fields], b) for b in a.get("buckets", [])]
+        if not a.get("after_key"):
+            return found
+        after = {"after": a["after_key"]}
+
+
 def db_open(path):
     db = offense.db_open(str(path))   # tables ev, fired
     db.executescript("""
@@ -520,11 +534,9 @@ def on_list(ip, listed):
 def pairs(filters, fields, aggs=None):
     """Suricata's TCP flows added up by fields: [(values, bucket)]. Only flows it saw from the start: of one picked up in the
     middle (its restart) it takes the first packet for the client's, and our server would "scan" its clients."""
-    a = aggregate(EVENTS, [{"term": {"wazuh.integration.name": "suricata"}}, {"term": {"event.code": "flow"}},
-                           {"term": {"network.transport": "tcp"}},
-                           {"terms": {"event.action": ["connection-attempted", "connection-closed"]}}, *filters],
-                  {"a": {"multi_terms": {"size": 10000, "terms": [{"field": f} for f in fields]}} | ({"aggs": aggs} if aggs else {})})
-    return [(b["key"], b) for b in a.get("a", {}).get("buckets", [])]
+    return grouped(EVENTS, [{"term": {"wazuh.integration.name": "suricata"}}, {"term": {"event.code": "flow"}},
+                            {"term": {"network.transport": "tcp"}},
+                            {"terms": {"event.action": ["connection-attempted", "connection-closed"]}}, *filters], fields, aggs)
 
 
 def network(db):
@@ -538,7 +550,6 @@ def network(db):
             "destination": {"ip": dst} | ({"port": port} if port else {}), "related": {"ip": [src, dst], "user": []}})
     listed = None
     for (agent, src, dst, port), b in pairs([since(start)], who + ["destination.port"]):
-        port = int(port)
         if not mine(agent, src) or mine(agent, dst):
             continue
         listed = blocklisted() if listed is None else listed
@@ -610,16 +621,14 @@ def kev_check(db):
     # CISA's own copy on GitHub: cisa.gov answers 403 to some networks (measured 2026-12-30)
     kev.KEV_URL = "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json"
     catalog = kev.kev_catalog()
-    a = aggregate("wazuh-states-vulnerabilities", [{"terms": {"vulnerability.id": sorted(catalog)}}], {"a": {
-        "multi_terms": {"size": 10000, "terms": [{"field": "wazuh.agent.name"}, {"field": "vulnerability.id"}]},
-        "aggs": {"pkg": {"terms": {"field": "package.name", "size": 50}},
-                 "sev": {"terms": {"field": "vulnerability.severity", "size": 1}},
-                 "facing": {"filter": {"term": {"wazuh.agent.groups": kev.EXPOSED_GROUP}}}}}})
-    buckets = a.get("a", {}).get("buckets", [])
+    hits = grouped("wazuh-states-vulnerabilities", [{"terms": {"vulnerability.id": sorted(catalog)}}],
+                   ["wazuh.agent.name", "vulnerability.id"], {
+        "pkg": {"terms": {"field": "package.name", "size": 50}},
+        "sev": {"terms": {"field": "vulnerability.severity", "size": 1}},
+        "facing": {"filter": {"term": {"wazuh.agent.groups": kev.EXPOSED_GROUP}}}})
+    buckets = [b | {"key": [agent, agent, cve]} for (agent, cve), b in hits]
     exposed = {b["key"][0] for b in buckets if b["facing"]["doc_count"]} | {
         n for n, d in db.execute("SELECT name, doc FROM agents") if kev.EXPOSED_GROUP in g(json.loads(d), "agent.groups", [])}
-    for b in buckets:
-        b["key"] = [b["key"][0], *b["key"]]
     for ev in kev.events(catalog, buckets, exposed):
         k, agent = ev["kev"], ev["_agent"]["name"]
         code = "119972" if k["internet_facing"] == "yes" else "119971" if k["ransomware"] == "Known" else "119970"
@@ -988,8 +997,15 @@ def selftest():
     flows = [["web01", "10.0.0.5", "192.0.2.7", 443], ["web01", "10.0.0.5", "192.0.9.9", 4444], ["web01", "10.0.0.5", "192.0.9.9", 443],
              ["web01", "192.0.9.8", "10.0.0.5", 4444]]
     tried = [["web01", "192.0.9.8", "10.0.0.5", 20], ["web01", "192.0.9.7", "10.0.0.5", 19], ["web01", "10.0.0.5", "10.0.0.9", 300]]
-    aggregate = lambda index, filters, aggs: {"a": {"buckets": [{"key": k[:3], "n": {"value": k[3]}} for k in tried] if "aggs" in aggs["a"]
-                                                    else [{"key": k, "doc_count": 1} for k in flows]}}
+    flows[:0] = [["web01", "192.0.9.8", "10.0.0.5", p] for p in range(20001, 32001)]   # a port scan does not hide what comes after it
+
+    def aggregate(index, filters, aggs):
+        c, found = aggs["a"]["composite"], [(k[:3], {"n": {"value": k[3]}}) for k in tried] if "aggs" in aggs["a"] else [(k, {"doc_count": 1}) for k in flows]
+        names = [n for source in c["sources"] for n in source]
+        found = [{"key": dict(zip(names, k))} | b for k, b in found]
+        first = [b["key"] for b in found].index(c["after"]) + 1 if "after" in c else 0
+        page = found[first:first + c["size"]]
+        return {"a": {"buckets": page} | ({"after_key": page[-1]["key"]} if page else {})}
     assert go("network") == ["119974", "119975", "119976", "119977"] and go("network") == []
 
     # health: what is silent for longer than the day that is read, was never there, or never scanned is not healthy

@@ -189,7 +189,7 @@ Uses only the Python standard library and SQLite, no extra dependencies. Setting
 | 119918 / 119919 | Lateral movement (`integrations/ueba-check`): login whose source IP is another monitored server's own address (syscollector network inventory, container bridges ignored) (5); the source server raised an offense or a level ≥ 12 alert in the last 24 h (13, pivot from a compromised host) |
 | 119920 / 119921 | Anomaly on a server (detector grade > 0.7 / ≥ 0.9), from `integrations/anomaly-check` |
 | 119922 / 119923 / 119924 | Unusual remote login vs. the user's last 30 days (`integrations/ueba-check`): new host or hour (5) / new source IP (8, feeds offense) / new IP plus another deviation (10) |
-| 119930 | Script file added to a web directory (webshell) |
+| 119930 | Script file added to a web directory (webshell): `.php` and `.php5`-like, `.phtml`, `.phar`, `.jsp(x)`, `.asp(x)`, `.ashx`, `.cgi`, `.pl`, `.py` |
 | 119931 | `authorized_keys` changed (persistence); `/root/.ssh` and every `/home/*/.ssh` are watched with `report_changes`, so the alert shows the key that was added |
 | 119932 | `hosts` file changed |
 | 119933 | Binary in `/usr/bin`, `/usr/sbin`, `/usr/local/bin` or `/usr/local/sbin` added/changed by something other than the package manager (whodata process ≠ dpkg/rpm/dnf) |

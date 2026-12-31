@@ -102,6 +102,8 @@
 - An image Trivy cannot scan raises 119994 and trivy-scan exits 1, before it looked like an image without CVEs
 - Health check sees what never reported: no Trivy scan for 30 h or never on a Docker host, an agent without any CVE (119916), auditd or Suricata silent for more than 24 h (119917)
 - Trivy-scan gives an image 30 minutes instead of Trivy's 5: the Nexus image on a server with one CPU was never finished
+- A port scan of 10,000 or more ports no longer hides a connection to a C2 server (119974/119975): the worker reads every address/port combination page by page; the KEV check had the same limit
+- 119930 also catches .phar, .php5, .php7, .jspx, .ashx, .cgi, .pl and .py in a web directory, the list webshell-source uses
 
 ### 📚 Documentation
 

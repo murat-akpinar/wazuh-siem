@@ -189,7 +189,7 @@ Sadece Python standart kütüphanesi ve SQLite kullanır, ek bağımlılık yokt
 | 119918 / 119919 | Yayılma (`integrations/ueba-check`): kaynak IP'si izlenen başka bir sunucunun kendi adresi olan giriş (syscollector ağ envanteri, container köprüleri hariç) (5); kaynak sunucu son 24 saatte offense ya da seviye ≥ 12 alarm üretmiş (13, ele geçirilmiş sunucudan pivot) |
 | 119920 / 119921 | Sunucuda anomali (detektör puanı > 0,7 / ≥ 0,9), `integrations/anomaly-check`'ten |
 | 119922 / 119923 / 119924 | Kullanıcının son 30 gününe göre olağandışı uzak giriş (`integrations/ueba-check`): yeni host ya da saat (5) / yeni kaynak IP (8, offense'a girer) / yeni IP + başka bir sapma (10) |
-| 119930 | Web dizinine script dosyası eklendi (webshell) |
+| 119930 | Web dizinine script dosyası eklendi (webshell): `.php` ve `.php5` gibileri, `.phtml`, `.phar`, `.jsp(x)`, `.asp(x)`, `.ashx`, `.cgi`, `.pl`, `.py` |
 | 119931 | `authorized_keys` değişti (kalıcılık); `/root/.ssh` ve her `/home/*/.ssh` `report_changes` ile izlenir, alarm eklenen anahtarı gösterir |
 | 119932 | `hosts` dosyası değişti |
 | 119933 | `/usr/bin`, `/usr/sbin`, `/usr/local/bin` ya da `/usr/local/sbin`'e paket yöneticisi dışında dosya eklendi/değişti (whodata süreci ≠ dpkg/rpm/dnf) |
