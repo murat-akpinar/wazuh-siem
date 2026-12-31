@@ -32,7 +32,8 @@ EVENTS_MAX = 6 * 2**30   # bytes of events kept (about 10 days at the 24 MB an h
 FIRST = 25 * HOUR     # how far the first run (or one after a long stop) looks back
 MANAGER = {"id": "000", "name": "wazuh.manager"}
 
-offense, ueba, webshell, kev = map(content.script_4x, ("custom-offense", "ueba-check", "webshell-source", "kev-check"))
+offense, ueba, webshell, kev, feeds = map(content.script_4x, (
+    "custom-offense", "ueba-check", "webshell-source", "kev-check", "blocklist-update"))
 
 
 # --- time, indexer, state --------------------------------------------------------------------
@@ -691,9 +692,17 @@ def health(db):
     ok = db.execute("PRAGMA quick_check").fetchone()[0]
     if ok != "ok":
         fail(db, "worker_db", ok, int(now // DAY))
-    for f in (content.HERE / "lists/cache").glob("*"):
-        if f.stat().st_mtime < now - 3 * DAY:
-            fail(db, "blocklist", f"feed {f.name} not downloaded since {iso(f.stat().st_mtime)[:16]}", f"{f.name}|{int(now // DAY)}")
+    # both downloaders replace their copy only with a usable list
+    age = lambda f: f.stat().st_mtime if f.exists() else None
+    for name in feeds.FEEDS:
+        got = age(content.HERE / "lists/cache" / name)
+        if got is None and get(db, "ran:blocklist"):
+            fail(db, "blocklist", f"feed {name} was never downloaded", f"{name}|{int(now // DAY)}")
+        elif got is not None and got < now - 3 * DAY:
+            fail(db, "blocklist", f"feed {name} not downloaded since {iso(got)[:16]}", f"{name}|{int(now // DAY)}")
+    got = age(DATA / "kev.json")   # without any copy the job itself fails, and is reported
+    if got is not None and got < now - 3 * DAY:
+        fail(db, "kev", f"list not downloaded since {iso(got)[:16]}: a CVE added to it since then gives no 119970-119972", int(now // DAY))
     free = min(int(n["disk.avail"]) for n in api("GET", "/_cat/allocation?format=json&bytes=mb") if n.get("disk.avail"))
     if free < 6000:
         fail(db, "disk", f"{free} MB free; below 3000 disk-guard.sh stops the stack", int(now // DAY))
@@ -1041,7 +1050,23 @@ def selftest():
     state["db01"][""] = now - 26 * HOUR
     put(db, "health:seen", json.dumps(state))
     assert health_(web01=(0, 0, 1)) == [("119964", "db01", "")] and health_(web01=(0, 0, 1)) == []
-    aggregate, api, content.HERE = real, real_api, HERE
+    # a feed that never came, or came too long ago, and an old KEV list
+    global DATA
+    real_data, DATA, cache = DATA, d, d / "lists/cache"
+    def feed(name, days, path=None):
+        (path or cache / name).write_text("x")
+        os.utime(path or cache / name, (now - days * DAY,) * 2)
+    failed = lambda: (run(db, "health"), [o["event"]["reason"] for o in out], out.clear())[1]
+    events.clear()
+    cache.mkdir(parents=True)
+    feed("blocklist.de", 1), feed("feodo", 4), feed("gone", 40), feed("", 2, d / "kev.json")
+    assert [r.split(" since")[0] for r in failed()] == ["blocklist: feed feodo not downloaded"]      # the first download may still run
+    put(db, "ran:blocklist", now)
+    feed("feodo", 0), feed("", 4, d / "kev.json")
+    assert [r.split(" since")[0] for r in failed()] == ["blocklist: feed spamhaus-drop was never downloaded", "kev: list not downloaded"]
+    assert failed() == []                                                                 # once a day
+    aggregate, api, content.HERE, DATA = real, real_api, HERE, real_data
+    kev.selftest(), feeds.selftest()
 
     quiet = [5] * MIN_SLOTS
     assert [unusual_volume(v, quiet, 10) for v in (14, 15, 30)] == [0, 1, 2]

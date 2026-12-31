@@ -95,25 +95,46 @@ def read_nofollow(path):
         return f.read(), st
 
 
+def cached(name):
+    """The last good body, "" if there is none."""
+    try:
+        fd = os.open(os.path.join(CACHE, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def refuse(name, body):
+    """Raises if body is no list (error page, cut off) or has under a tenth of the last good one."""
+    count = lambda text: sum(len(keys(e)) for e in parse(text, FEEDS[name][1]))
+    n = count(body)
+    if not n and name == "feodo" and "# END 0 entries" in body:  # the only feed that can really be empty
+        return
+    try:
+        last = count(cached(name))
+    except ValueError:  # a broken copy from before this check
+        last = 0
+    if not n or n < last / 10:
+        raise ValueError(f"{n} usable entries, the last good copy has {last}")
+
+
 def fetch(name, url):
-    """Feed body; falls back to the cached copy when the download fails."""
+    """Feed body; falls back to the cached copy when the download fails or is no usable list. So the
+    age of the cached copy is the age of the last good download."""
     path = os.path.join(CACHE, name)
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=60,
                                     context=ssl.create_default_context(cafile=SYSTEM_CA)) as r:
             body = r.read().decode("utf-8", "replace")
+        refuse(name, body)
         os.makedirs(CACHE, mode=0o700, exist_ok=True)
         atomic_write(path, body)
         return body
     except Exception as e:  # noqa: BLE001 - any failure -> cache
         print(f"blocklist-update: {name} download failed, using cache: {e}", file=sys.stderr)
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd) as f:
-                return f.read()
-        except OSError:
-            return ""
+        return cached(name)
 
 
 def reload_ruleset():
@@ -170,6 +191,34 @@ def selftest():
         raise AssertionError("fifo read")
     except SystemExit:
         pass
+    # what is no list, or under a tenth of the last one, keeps the good copy and its age (the health check goes by that)
+    import io
+    global CACHE, SYSTEM_CA
+    real, CACHE, SYSTEM_CA = urllib.request.urlopen, os.path.join(d, "cache"), None
+    def get(name, body, last=None):
+        """(what fetch() gives, is the cached copy new)"""
+        path = os.path.join(CACHE, name)
+        if last is not None:
+            os.makedirs(CACHE, exist_ok=True)
+            open(path, "w").write(last)
+            os.utime(path, (1, 1))
+        urllib.request.urlopen = lambda *a, **k: io.BytesIO(body.encode())
+        return fetch(name, "http://feed.invalid"), os.path.exists(path) and os.path.getmtime(path) > 1
+    ips = "".join(f"192.0.2.{i}\n" for i in range(30))
+    cidr = '{"cidr":"192.0.2.0/24"}\n'
+    try:
+        for name, body, last in (("blocklist.de", "<html>\nbusy\n</html>", ips), ("blocklist.de", "", ips), ("blocklist.de", "192.0.2.1\n", ips),
+                                 ("blocklist.de", "# maintenance\n", ips), ("feodo", "# maintenance\n", "192.0.2.1\n"),
+                                 ("spamhaus-drop", '{"type":"metadata"}\n', cidr), ("spamhaus-drop", '{"cidr":"192.0', cidr)):
+            assert get(name, body, last) == (last, False), (name, body)
+        empty = "# DstIP\n# END 0 entries\n"   # Feodo really can be empty
+        for name, body, last in (("feodo", empty, "192.0.2.1\n"), ("feodo", "192.0.2.9\n", empty), ("blocklist.de", ips[:60], ips),
+                                 ("spamhaus-drop", cidr, "<html>")):
+            assert get(name, body, last) == (body, True), (name, body)
+        os.unlink(os.path.join(CACHE, "feodo"))
+        assert get("feodo", "<html>") == ("", False)   # never had one: nothing that looks downloaded
+    finally:
+        urllib.request.urlopen = real
     print("selftest ok")
 
 

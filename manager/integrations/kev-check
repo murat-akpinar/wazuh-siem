@@ -24,21 +24,23 @@ SYSTEM_CA = "/etc/pki/tls/certs/ca-bundle.crt"  # embedded python has no CA path
 
 
 def kev_catalog():
-    """{cve: kev entry}. Falls back to the cached copy when CISA is unreachable."""
+    """{cve: kev entry}. Falls back to the cached copy when CISA is unreachable or sends no usable list."""
+    entries = lambda data: {v["cveID"]: v for v in json.loads(data)["vulnerabilities"]}
     fresh = os.path.exists(CACHE) and time.time() - os.path.getmtime(CACHE) < MAX_AGE
     if not fresh:
         try:
             with urllib.request.urlopen(
                     KEV_URL, timeout=60, context=ssl.create_default_context(cafile=SYSTEM_CA)) as r:
                 data = r.read()
-            json.loads(data)  # don't overwrite a good cache with garbage
+            if not entries(data):  # don't overwrite a good cache with garbage
+                raise ValueError("no CVE in the list")
             with open(CACHE + ".tmp", "wb") as f:
                 f.write(data)
             os.replace(CACHE + ".tmp", CACHE)
         except Exception as e:  # noqa: BLE001 - any failure → stale cache
             print(f"kev-check: download failed, using cache: {e}", file=sys.stderr)
     with open(CACHE) as f:
-        return {v["cveID"]: v for v in json.load(f)["vulnerabilities"]}
+        return entries(f.read())
 
 
 def query_inventory(cves):
@@ -113,6 +115,23 @@ def selftest():
     (e,) = events({}, [{"key": ["002", "db", "CVE-2"], "pkg": {"buckets": []},
                         "sev": {"buckets": []}}])
     assert e["kev"]["severity"] == "-" and e["kev"]["name"] == "", e
+    # a download without a usable entry keeps the good cache, and its age: the health check goes by that
+    import io
+    import tempfile
+    global CACHE, SYSTEM_CA
+    real, CACHE, SYSTEM_CA = urllib.request.urlopen, os.path.join(tempfile.mkdtemp(), "kev.json"), None
+    good, old = b'{"vulnerabilities": [{"cveID": "CVE-1"}]}', time.time() - 2 * MAX_AGE
+    try:
+        for body in (b'{"vulnerabilities": []}', b"{}", b"[]", b'{"vulnerabilities": [{"id": "CVE-9"}]}', b"<html>busy</html>", b""):
+            with open(CACHE, "wb") as f:
+                f.write(good)
+            os.utime(CACHE, (old, old))
+            urllib.request.urlopen = lambda *a, **k: io.BytesIO(body)
+            assert list(kev_catalog()) == ["CVE-1"] and os.path.getmtime(CACHE) < old + 1, body
+        urllib.request.urlopen = lambda *a, **k: io.BytesIO(good.replace(b"CVE-1", b"CVE-2"))
+        assert list(kev_catalog()) == ["CVE-2"] and os.path.getmtime(CACHE) > old + 1
+    finally:
+        urllib.request.urlopen = real
     print("kev-check selftest ok")
 
 

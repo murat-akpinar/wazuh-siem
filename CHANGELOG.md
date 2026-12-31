@@ -104,6 +104,7 @@
 - Trivy-scan gives an image 30 minutes instead of Trivy's 5: the Nexus image on a server with one CPU was never finished
 - A port scan of 10,000 or more ports no longer hides a connection to a C2 server (119974/119975): the worker reads every address/port combination page by page; the KEV check had the same limit
 - 119930 also catches .phar, .php5, .php7, .jspx, .ashx, .cgi, .pl and .py in a web directory, the list webshell-source uses
+- An empty or broken KEV list or blocklist feed no longer replaces the last good copy or looks freshly downloaded; 119916 when a feed never came, or a feed or the KEV list is older than 3 days
 
 ### 📚 Documentation
 
