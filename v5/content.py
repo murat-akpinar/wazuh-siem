@@ -288,10 +288,10 @@ def promote(space, only=None):
 def set_root(decoder_id):
     refresh()
     policy = documents("policies", "draft")[0]
-    if (policy.get("root_decoder") or "") == decoder_id:
+    if (policy.get("root_decoder") or "") == decoder_id and policy.get("enabled") is True:
         return
-    keep = ("enabled", "index_unclassified_events", "index_discarded_events", "filters", "enrichments", "integrations")
-    res = {k: policy[k] for k in keep if k in policy} | {"root_decoder": decoder_id}
+    keep = ("index_unclassified_events", "index_discarded_events", "filters", "enrichments", "integrations")
+    res = {k: policy[k] for k in keep if k in policy} | {"root_decoder": decoder_id, "enabled": True}
     res["metadata"] = {k: policy["metadata"].get(k) or "" for k in ("title", "author", "description", "documentation")}
     res["metadata"]["references"] = policy["metadata"].get("references") or []
     api("PUT", f"{CM}/policy/draft", {"resource": res})
@@ -310,12 +310,17 @@ def sync_standard_filters(want):
             print(f"{'~' if old else '+'} standard filter {f['name']}")
 
 
+def enable(integration):
+    if integration.get("enabled") is not True:
+        keep = ("category", "metadata", "rules", "decoders", "kvdbs")
+        api("PUT", f"{CM}/integrations/{integration['id']}", {"resource": {k: integration[k] for k in keep} | {"enabled": True}})
+        print(f"integration {title(integration)} enabled")
+
+
 def deploy():
     for d in documents("integrations", "standard"):
-        if title(d) in STANDARD_ON and not d["enabled"]:
-            keep = ("category", "metadata", "rules", "decoders", "kvdbs")
-            api("PUT", f"{CM}/integrations/{d['id']}", {"resource": {k: d[k] for k in keep} | {"enabled": True}})
-            print(f"standard integration {title(d)} enabled")
+        if title(d) in STANDARD_ON:
+            enable(d)
 
     files = load()
     roots = [title(d) for f in files for d in f["decoders"] if not d.get("parents")]
@@ -343,6 +348,8 @@ def deploy():
                 "category": f["category"], "enabled": True,
                 "metadata": {"title": f["title"], "author": AUTHOR}}})["message"]
             print(f"+ integration {f['title']}")
+        else:
+            enable(old)
         sync("kvdbs", f["kvdbs"], [kvdbs[i] for i in old["kvdbs"]], old["id"])
         made = sync("decoders", f["decoders"], [decoders[i] for i in old["decoders"]], old["id"])
         if roots[0] in made:
@@ -437,9 +444,25 @@ def test():
 
 
 # --- custom space and detectors --------------------------------------------------------------
+def detector(name, category, rules):
+    return {"type": "detector", "name": name, "detector_type": name, "enabled": True,
+            "schedule": {"period": {"interval": 1, "unit": "MINUTES"}}, "triggers": [],
+            "inputs": [{"detector_input": {
+                "description": f"{AUTHOR} {name}", "indices": [f"wazuh-events-v5-{category}"],
+                "custom_rules": [{"id": r} for r in rules], "pre_packaged_rules": []}}]}
+
+
+def used(d):
+    return sorted(r["id"] for r in d["inputs"][0]["detector_input"]["custom_rules"])
+
+
+def live(d):
+    """What decides if a detector finds anything: one that somebody switched off is not up to date."""
+    return d.get("enabled"), d.get("schedule"), d["inputs"][0]["detector_input"]["indices"], used(d)
+
+
 def promote_custom():
     refresh()
-    used = lambda d: sorted(r["id"] for r in d["inputs"][0]["detector_input"]["custom_rules"])
     hits = api("POST", f"{SAP}/detectors/_search", {"size": 200, "query": {"match_all": {}}})["hits"]["hits"]
     detectors = {h["_source"]["name"]: h["_source"] | {"_id": h["_id"]} for h in hits if used(h["_source"])}
     for name in detectors.keys() - {title(d) for d in documents("integrations", "test")}:
@@ -449,18 +472,13 @@ def promote_custom():
     promote("test")
     for i in documents("integrations", "custom"):
         name = title(i)
-        want = sorted(i["rules"])
+        body = detector(name, i["category"], sorted(i["rules"]))
         old = detectors.get(name)
-        if not want or (old and used(old) == want):
-            print(f"= detector {name} ({len(want)} rules)")
+        if not i["rules"] or (old and live(old) == live(body)):
+            print(f"= detector {name} ({len(i['rules'])} rules)")
             continue
-        body = {"type": "detector", "name": name, "detector_type": name, "enabled": True,
-                "schedule": {"period": {"interval": 1, "unit": "MINUTES"}}, "triggers": [],
-                "inputs": [{"detector_input": {
-                    "description": f"{AUTHOR} {name}", "indices": [f"wazuh-events-v5-{i['category']}"],
-                    "custom_rules": [{"id": r} for r in want], "pre_packaged_rules": []}}]}
         api("PUT" if old else "POST", f"{SAP}/detectors" + (f"/{old['_id']}" if old else ""), body)
-        print(f"{'~' if old else '+'} detector {name} ({len(want)} rules)")
+        print(f"{'~' if old else '+'} detector {name} ({len(i['rules'])} rules)" + (", was not enabled" if old and old.get("enabled") is not True else ""))
 
 
 def script_4x(name):
@@ -539,6 +557,12 @@ def selfcheck():
         raise AssertionError(bad)
     assert differs({"a": {"b": 1}}, {"a": {"b": 2}}) and not differs({"a": 1}, {"a": 1, "id": 3})
     assert differs({"content": {"a": 1}}, {"content": {"a": 1, "b": 1}})
+    want = detector("x", "security", ["b", "a"])
+    stored = want | {"last_update_time": 1, "enabled_time": 1}
+    assert live(stored) == live(want) == live(detector("x", "security", ["a", "b"]))
+    for change in ({"enabled": False}, {"enabled": "paused"}, {"enabled": None}, {"schedule": {"period": {"interval": 9, "unit": "DAYS"}}},
+                   {"inputs": detector("x", "security", ["a"])["inputs"]}, {"inputs": detector("x", "other", ["a", "b"])["inputs"]}):
+        assert live(stored | change) != live(want), change
     build = keep_last(lambda old, feeds: "".join(f"{e}:feed:{n}\n" for n in feeds for e in feeds[n]), lambda e: [e])
     assert build(["1:feed:a", "2:feed:b"], {"a": [], "b": ["3"]}) == "3:feed:b\n1:feed:a\n"
     assert build([], {"a": []}) == ""
