@@ -130,7 +130,7 @@ They do not count for an offense. 119993 is in the KEV panels and in `wazuh-kev`
 - FIM can hash a file that is written slowly while it is still empty; 119940 then misses it until the next scan (12 h). The same goes for a file written in the first seconds after an agent start, before its live watch is on.
 - 4.14 agents get no quarantine and no block. In LXC there is no auditd: no command rules, no "who changed it".
 - Network: TCP scans only (UDP is left to the signatures), and not one port tried on many hosts. The content of encrypted traffic is not seen.
-- Container images: when `trivy-scan` cannot load the KEV list (CISA's copy on GitHub) it keeps no older copy: 119995 instead of 119993 that day, the CVE comes as 119991 or 119992 with `cisa-kev-unknown` in `vulnerability.category`. The four image panels of the 4.14 `Vulnerabilities` board were not ported.
+- Container images: when `trivy-scan` cannot load the KEV list (CISA's copy on GitHub) it keeps no older copy: 119995 instead of 119993 that day, the CVE comes as 119991 or 119992 with `cisa-kev-unknown` in `vulnerability.category`. The images have their own section at the bottom of the `Vulnerabilities` board: CVEs per image, images that could not be scanned, KEV.
 - Not ported: VirusTotal. Known hashes are caught by the project list (119940) only.
 - Stock rules cannot be edited or switched off one by one. "Sudo command targeting a persistence path" also fires on a long `bash -c` line that only reads `/etc/cron.d`; the offense score ignores those, the finding stays.
 

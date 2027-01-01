@@ -7,8 +7,7 @@
 
 Ported from 4.14 (scripts/dashboards.py). Where the data went: wazuh-alerts -> findings, wazuh-archives -> events,
 rule.id -> tag wazuh4.r<ID>, rule.level -> level name, SCA and CVEs -> state indices (always the current state).
-Not ported: the four Trivy panels (container images). 119993 is in the KEV panels; 119991 and 119992 are in SOC
-Project rules and in the list of SOC Triage, their title names image, CVE and package.
+The four Trivy panels became the section Container images of Vulnerabilities.
 Queries are Lucene, not KQL, so that `check` can run them as they are.
 """
 import base64, http.client, json, socket, ssl, sys
@@ -279,7 +278,10 @@ def build():
          (table("sca-policy", "SCA Results per policy", [("policy.name", 10, "Policy"), (AGENT, 20, "Server"), ("check.result", 3, "Result")], idx=SCA), 32)],
         [(table("sca-failed", "SCA Failed checks", [("check.name", 200, "Check"), (AGENT, 5, "Server")], "check.result:Failed", SCA), 48)]])
 
-    # Vulnerabilities: the current inventory; KEV alerts of the last 7 days
+    # Vulnerabilities: the current inventory; KEV alerts of the last 7 days. Container images are findings, not inventory:
+    # trivy-scan reports every CVE again each night and once per package, so CVEs are counted, not findings
+    image, cves = "container.image.name", {"id": "1", "enabled": True, "type": "cardinality", "schema": "metric",
+                                           "params": {"field": "vulnerability.id", "customLabel": "CVEs"}}
     out["vulnerabilities"] = dashboard("vuln-overview", "Vulnerabilities", [
         [(pie("vuln-severity", "Vulns Severity (- = not rated yet)", "vulnerability.severity", idx=VULNS), 16),
          (table("vuln-agents", "Vulns per server", [(AGENT, 20, "Server"), ("vulnerability.severity", 5, "Severity")], idx=VULNS), 16),
@@ -287,7 +289,14 @@ def build():
         [(search("vuln-kev", "Vulns KEV (actively exploited)", KEV, [LEVEL, AGENT, "vulnerability.id", "vulnerability.severity", TITLE]), 48)],
         [(search("vuln-critical", "Vulns Critical / High", "vulnerability.severity:(Critical OR High)",
                  [AGENT, "vulnerability.id", "vulnerability.severity", "vulnerability.score.base", "package.name", "package.version"],
-                 VULNS, "vulnerability.score.base"), 48)]], time_from="now-7d")
+                 VULNS, "vulnerability.score.base"), 48)],
+        [(markdown("vuln-img-head", "Vulns Container images", "**Container images** (trivy-scan, every night; an image removed since then stays until it leaves the time range)"), 48)],
+        [(table("vuln-img-cves", "Vulns Images: different CVEs per image (critical / high)", [(image, 30, "Image"), (AGENT, 5, "Server"), ("vulnerability.severity", 2, "Severity")],
+                rid(119991, 119992, 119993), metric=cves), 48)],
+        [(search("vuln-img-failed", "Vulns Images: not scanned (119994), KEV list missing (119995)", rid(119994, 119995), [AGENT, image, "event.reason"]), 48)],
+        [(search("vuln-img-kev", "Vulns Images: KEV (actively exploited, 119993)", rid(119993),
+                 [AGENT, image, "container.name", "vulnerability.id", "package.name", "package.version", "event.reason"]), 48)]],
+        time_from="now-7d")
 
     # Web traffic: every request, and the attacks
     status = "http.response.status_code"

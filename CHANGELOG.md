@@ -60,6 +60,7 @@
 - Source IP behind alerts on commands and files (worker.py): 119978 from the audit session, 119979 candidates from the user's logins; a panel on Triage, Commands and FIM, IP and user columns in the MITRE findings
 - Container image CVEs on 5.0: decoder for the lines of agent-setup/trivy-scan (KEV list now from CISA's GitHub copy, cisa.gov answers 403 to some networks), 119991-119993 in v5/rules/image.yml, kept out of the offense score and the critical monitor, 119993 in the KEV monitor and panels
 - upgrade-agent.sh AGENT=user@host upgrades the 4.14 agent of another machine over ssh; respond.py install runs on a machine that has only respond.py and quarantine (it needed content.py and PyYAML). Rehearsed on containers without auditd: ID, name, groups and ossec.conf kept, quarantine works, an IP block needs iptables. Done on two real LXC machines, quarantine and IP block work there
+- Container images on the Vulnerabilities board: different CVEs per image and severity, images that could not be scanned (119994) or compared with the KEV list (119995), KEV with the fixed version
 
 ### 🐛 Bug Fixes
 
